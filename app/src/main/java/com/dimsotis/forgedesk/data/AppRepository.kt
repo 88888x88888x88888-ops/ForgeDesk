@@ -122,6 +122,16 @@ class AppRepository(private val context: Context) {
         } catch (_: Exception) {}
     }
 
+    fun uninstallApp(pkg: String) {
+        try {
+            val intent = Intent(Intent.ACTION_DELETE).apply {
+                data = Uri.parse("package:$pkg")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {}
+    }
+
     fun openHomeRoleSettings() {
         try {
             val intent = Intent(Settings.ACTION_HOME_SETTINGS).apply {

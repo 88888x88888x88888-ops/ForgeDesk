@@ -87,6 +87,7 @@ fun LauncherScreen(
     onUpdateConfig: (LauncherConfig) -> Unit,
     onPickIconForApp: (String) -> Unit,
     onOpenAppInfo: (String) -> Unit,
+    onUninstallApp: (String) -> Unit,
     onOpenWallpaperPicker: () -> Unit,
     onOpenNotificationAccess: () -> Unit,
     onExportBackup: () -> Unit,
@@ -131,6 +132,7 @@ fun LauncherScreen(
     // Classic drag-and-drop state
     var rootWidthPx by remember { mutableFloatStateOf(0f) }
     var dockBounds by remember { mutableStateOf(Rect.Zero) }
+    val dockAppBounds = remember { mutableStateMapOf<String, Rect>() }
     val appBounds = remember { mutableStateMapOf<String, Rect>() }
     val folderBounds = remember { mutableStateMapOf<String, Rect>() }
 
@@ -228,11 +230,24 @@ fun LauncherScreen(
         }
 
         val nextPages = safePages.map { it.toMutableList() }.toMutableList()
-        // Drop into Dock
+        // Drop into Dock (supports reordering LEFT/RIGHT inside dock AND pinning from desktop!)
         if (droppedInDock) {
             val cleanedPages = nextPages.map { list -> list.filterNot { it == pkg } }
-            val nextDock = config.dockApps.toMutableList()
-            if (pkg !in nextDock) nextDock.add(pkg)
+            val nextDock = config.dockApps.filterNot { it == pkg }.toMutableList()
+            val targetDockPkg = dockAppBounds.entries.firstOrNull { (other, r) ->
+                other != pkg && r.contains(dragPosInRoot)
+            }?.key
+            if (targetDockPkg != null) {
+                val targetIdx = nextDock.indexOf(targetDockPkg)
+                if (targetIdx >= 0) nextDock.add(targetIdx, pkg) else nextDock.add(pkg)
+            } else {
+                // Insert by horizontal position relative to existing dock items
+                val insertIdx = nextDock.count { other ->
+                    val rect = dockAppBounds[other]
+                    rect != null && rect.center.x < dragPosInRoot.x
+                }
+                nextDock.add(insertIdx.coerceIn(0, nextDock.size), pkg)
+            }
             onUpdateConfig(config.copy(pages = cleanedPages, dockApps = nextDock))
             return
         }
@@ -515,7 +530,17 @@ fun LauncherScreen(
                             ) {
                                 Box(modifier = Modifier.fillMaxSize()) {
                                     if (view != null) {
-                                        AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+                                        AndroidView(
+                                            factory = { view },
+                                            update = { v ->
+                                                val wDp = (v.resources.displayMetrics.widthPixels / v.resources.displayMetrics.density - 24f).toInt().coerceAtLeast(120)
+                                                runCatching {
+                                                    @Suppress("DEPRECATION")
+                                                    v.updateAppWidgetSize(null, wDp, placed.heightDp, wDp, placed.heightDp)
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
                                     } else {
                                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                             Text(placed.label, color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
@@ -833,14 +858,22 @@ fun LauncherScreen(
                                 ) {
                                     rowApps.forEach { app ->
                                         val beingDragged = draggedApp?.packageName == app.packageName
+                                        val isDockDropTarget = hoverDock && dockAppBounds[app.packageName]?.contains(dragPosInRoot) == true && !beingDragged
                                         var tileOrigin by remember { mutableStateOf(Offset.Zero) }
                                         Box(
                                             modifier = Modifier
-                                                .onGloballyPositioned { tileOrigin = it.positionInRoot() }
+                                                .onGloballyPositioned {
+                                                    tileOrigin = it.positionInRoot()
+                                                    dockAppBounds[app.packageName] = it.boundsInRoot()
+                                                }
                                                 .graphicsLayer { alpha = if (beingDragged) 0.22f else 1f }
-                                                .pointerInput(app.packageName) {
+                                                .pointerInput(app.packageName, config.lockLayout) {
                                                     detectDragGesturesAfterLongPress(
                                                         onDragStart = { localOffset ->
+                                                            if (config.lockLayout) {
+                                                                editingApp = app
+                                                                return@detectDragGesturesAfterLongPress
+                                                            }
                                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                             val startRoot = tileOrigin + localOffset
                                                             draggedApp = app
@@ -875,6 +908,7 @@ fun LauncherScreen(
                                                 showLabel = config.showLabelsDock,
                                                 labelColor = Color.White,
                                                 labelSizeSp = if (metrics.rows == 2) 9.5f else 11f,
+                                                highlighted = isDockDropTarget,
                                                 badgeCount = if (config.showBadges) (badgeCounts[app.packageName] ?: 0) else 0,
                                                 showBadgeCounts = config.showBadgeCounts,
                                                 handleLongClickInternally = false,
@@ -1295,6 +1329,7 @@ fun LauncherScreen(
             SystemWidgetPickerSheet(
                 ru = ru,
                 providers = availableWidgets,
+                gridCols = config.gridCols,
                 onPick = { info -> onBindSystemWidget(info, pagerState.currentPage) },
                 onDismiss = { widgetPickerOpen = false },
             )
@@ -1437,6 +1472,10 @@ fun LauncherScreen(
                 onAppInfo = {
                     editingApp = null
                     onOpenAppInfo(currentApp.packageName)
+                },
+                onUninstall = {
+                    editingApp = null
+                    onUninstallApp(currentApp.packageName)
                 },
             )
         }
@@ -1695,6 +1734,7 @@ private fun AppEditSheet(
     onToggleFolder: (String) -> Unit,
     onHideApp: () -> Unit,
     onAppInfo: () -> Unit,
+    onUninstall: () -> Unit,
 ) {
     var labelText by remember(app.packageName, app.customLabel) {
         mutableStateOf(app.displayLabel)
@@ -1805,10 +1845,17 @@ private fun AppEditSheet(
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onAppInfo, modifier = Modifier.weight(1f)) {
-                    Text(if (ru) "О приложении" else "App info", maxLines = 1, softWrap = false)
+                    Text(if (ru) "Инфо" else "Info", maxLines = 1, softWrap = false)
                 }
                 OutlinedButton(onClick = onHideApp, modifier = Modifier.weight(1f)) {
                     Text(if (ru) "Скрыть" else "Hide", maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = onUninstall,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(if (ru) "Удалить" else "Delete", maxLines = 1, softWrap = false)
                 }
             }
 

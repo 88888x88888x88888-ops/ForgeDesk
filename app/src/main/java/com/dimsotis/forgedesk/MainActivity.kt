@@ -120,9 +120,25 @@ class MainActivity : ComponentActivity() {
                 persistConfig(config.copy(widgets = config.widgets + placed))
             }
 
-            // Refresh installed apps list + system widgets in background & update cache
+            // Load ALL system widgets across ALL user profiles (personal + work + dual apps)
             val availableWidgets = remember {
-                runCatching { appWidgetManager.installedProviders }.getOrDefault(emptyList())
+                val collected = linkedMapOf<String, AppWidgetProviderInfo>()
+                runCatching {
+                    val userMgr = getSystemService(android.os.UserManager::class.java)
+                    val profiles = userMgr?.userProfiles ?: emptyList()
+                    for (profile in profiles) {
+                        val list = runCatching {
+                            appWidgetManager.getInstalledProvidersForProfile(profile)
+                        }.getOrDefault(emptyList())
+                        for (info in list) collected.putIfAbsent(info.provider.flattenToString(), info)
+                    }
+                }
+                runCatching {
+                    for (info in appWidgetManager.installedProviders) {
+                        collected.putIfAbsent(info.provider.flattenToString(), info)
+                    }
+                }
+                collected.values.toList()
             }
             LaunchedEffect(Unit) {
                 val loaded = withContext(Dispatchers.IO) { repo.loadInstalledApps(config.overrides) }
@@ -215,11 +231,19 @@ class MainActivity : ComponentActivity() {
                 onDispose { cb.remove() }
             }
 
-            // Refresh notification-listener permission when returning from Settings
+            // Refresh notification-listener permission + installed apps when returning from Settings/Uninstall
             DisposableEffect(this@MainActivity) {
                 val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
                     if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                         badgePermissionGranted = NotificationBadgeService.isEnabled(applicationContext)
+                        lifecycleScope.launch {
+                            val loaded = withContext(Dispatchers.IO) { repo.loadInstalledApps(config.overrides) }
+                            allApps = loaded
+                            withContext(Dispatchers.IO) {
+                                store.saveCachedApps(loaded)
+                                workspaceDb.replaceAppCache(loaded)
+                            }
+                        }
                     }
                 }
                 lifecycle.addObserver(observer)
@@ -237,6 +261,12 @@ class MainActivity : ComponentActivity() {
                         val info = appWidgetManager.getAppWidgetInfo(placed.appWidgetId) ?: return@LauncherScreen null
                         appWidgetHost.createView(applicationContext, placed.appWidgetId, info).apply {
                             setAppWidget(placed.appWidgetId, info)
+                            val widthDp = (resources.displayMetrics.widthPixels / resources.displayMetrics.density - 24f).toInt().coerceAtLeast(120)
+                            val hDp = placed.heightDp.coerceAtLeast(60)
+                            runCatching {
+                                @Suppress("DEPRECATION")
+                                updateAppWidgetSize(null, widthDp, hDp, widthDp, hDp)
+                            }
                         }
                     },
                     availableWidgets = availableWidgets,
@@ -252,6 +282,7 @@ class MainActivity : ComponentActivity() {
                         iconPicker.launch("image/*")
                     },
                     onOpenAppInfo = { repo.openAppInfo(it) },
+                    onUninstallApp = { repo.uninstallApp(it) },
                     onOpenWallpaperPicker = { repo.openWallpaperPicker() },
                     onOpenNotificationAccess = { NotificationBadgeService.openSettings(applicationContext) },
                     onExportBackup = { exportBackup.launch("ForgeDesk-backup.json") },
