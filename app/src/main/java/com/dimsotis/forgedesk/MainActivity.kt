@@ -16,6 +16,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import androidx.lifecycle.lifecycleScope
+import com.dimsotis.forgedesk.core.data.BackupManager
+import com.dimsotis.forgedesk.core.data.WorkspaceDatabase
 import com.dimsotis.forgedesk.data.*
 import com.dimsotis.forgedesk.ui.ForgeDeskTheme
 import com.dimsotis.forgedesk.ui.LauncherScreen
@@ -25,6 +27,7 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private lateinit var store: LauncherStore
+    private lateinit var workspaceDb: WorkspaceDatabase
     private lateinit var repo: AppRepository
     private lateinit var updater: UpdateManager
     private lateinit var appWidgetManager: AppWidgetManager
@@ -38,6 +41,7 @@ class MainActivity : ComponentActivity() {
         applyRecentsTaskDescription()
 
         store = LauncherStore(applicationContext)
+        workspaceDb = WorkspaceDatabase(applicationContext)
         repo = AppRepository(applicationContext)
         updater = UpdateManager(applicationContext)
         appWidgetManager = AppWidgetManager.getInstance(applicationContext)
@@ -67,6 +71,39 @@ class MainActivity : ComponentActivity() {
                 config = next
                 store.save(next)
                 allApps = repo.loadInstalledApps(next.overrides)
+                lifecycleScope.launch(Dispatchers.IO) {
+                    workspaceDb.replacePages(next.pages.size, next.gridCols, next.gridRows)
+                }
+            }
+
+            // Backup export/import via Android Storage Access Framework
+            val exportBackup = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("application/json")
+            ) { uri ->
+                if (uri != null) {
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            contentResolver.openOutputStream(uri)?.use { os ->
+                                os.write(BackupManager.exportJson(config).toByteArray(Charsets.UTF_8))
+                            }
+                        }
+                    }
+                }
+            }
+            val importBackup = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    lifecycleScope.launch {
+                        val raw = withContext(Dispatchers.IO) {
+                            runCatching {
+                                contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                            }.getOrNull()
+                        }
+                        val restored = raw?.let { BackupManager.importJson(it, config) }
+                        if (restored != null) persistConfig(restored)
+                    }
+                }
             }
 
             fun addWidgetToConfig(widgetId: Int, page: Int) {
@@ -86,7 +123,11 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 val loaded = withContext(Dispatchers.IO) { repo.loadInstalledApps(config.overrides) }
                 allApps = loaded
-                withContext(Dispatchers.IO) { store.saveCachedApps(loaded) }
+                withContext(Dispatchers.IO) {
+                    store.saveCachedApps(loaded)
+                    workspaceDb.replaceAppCache(loaded)
+                    workspaceDb.replacePages(config.pages.size, config.gridCols, config.gridRows)
+                }
                 val homeEmpty = config.pages.all { it.isEmpty() } && config.folders.isEmpty() && config.widgets.isEmpty()
                 if (config.dockApps.isEmpty() && homeEmpty && loaded.isNotEmpty()) {
                     val seeded = config.copy(
@@ -207,6 +248,8 @@ class MainActivity : ComponentActivity() {
                     onOpenAppInfo = { repo.openAppInfo(it) },
                     onOpenWallpaperPicker = { repo.openWallpaperPicker() },
                     onOpenNotificationAccess = { NotificationBadgeService.openSettings(applicationContext) },
+                    onExportBackup = { exportBackup.launch("ForgeDesk-backup.json") },
+                    onImportBackup = { importBackup.launch(arrayOf("application/json", "text/plain")) },
                     onRequestAddWidget = { page ->
                         pendingWidgetPage = page
                         val id = appWidgetHost.allocateAppWidgetId()

@@ -40,6 +40,8 @@ fun SettingsSheet(
     onUpdateConfig: (LauncherConfig) -> Unit,
     onSetDefaultLauncher: () -> Unit,
     onOpenNotificationAccess: () -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: () -> Unit,
     onDismiss: () -> Unit,
@@ -264,6 +266,46 @@ fun SettingsSheet(
                 }
             }
 
+            // Gestures & Backup card
+            SettingsCard(title = if (ru) "Жесты" else "Gestures") {
+                GestureRow(
+                    label = if (ru) "Свайп вверх" else "Swipe up",
+                    selected = config.gestureSwipeUp,
+                    ru = ru,
+                    onSelect = { onUpdateConfig(config.copy(gestureSwipeUp = it)) },
+                )
+                GestureRow(
+                    label = if (ru) "Свайп вниз" else "Swipe down",
+                    selected = config.gestureSwipeDown,
+                    ru = ru,
+                    onSelect = { onUpdateConfig(config.copy(gestureSwipeDown = it)) },
+                )
+                GestureRow(
+                    label = if (ru) "Двойной тап" else "Double tap",
+                    selected = config.gestureDoubleTap,
+                    ru = ru,
+                    onSelect = { onUpdateConfig(config.copy(gestureDoubleTap = it)) },
+                )
+            }
+
+            SettingsCard(title = if (ru) "Бэкап раскладки (JSON)" else "Layout backup (JSON)") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(onClick = onExportBackup, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (ru) "Экспорт" else "Export", maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(onClick = onImportBackup, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.DownloadForOffline, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (ru) "Импорт" else "Import", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+
             // Accordee Theme
             SettingsCard(title = if (ru) "Оформление (Accordee)" else "Appearance (Accordee)") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -390,6 +432,41 @@ fun SettingsSheet(
                         modifier = Modifier.weight(1f),
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GestureRow(
+    label: String,
+    selected: GestureAction,
+    ru: Boolean,
+    onSelect: (GestureAction) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            GestureAction.entries.forEach { action ->
+                FilterChip(
+                    selected = selected == action,
+                    onClick = { onSelect(action) },
+                    label = {
+                        Text(
+                            if (ru) action.labelRu else action.labelEn,
+                            maxLines = 1,
+                            softWrap = false,
+                            fontSize = 11.sp,
+                        )
+                    },
+                )
             }
         }
     }

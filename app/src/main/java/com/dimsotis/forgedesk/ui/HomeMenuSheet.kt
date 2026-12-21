@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dimsotis.forgedesk.data.NativeWidgetKind
 import com.dimsotis.forgedesk.data.InstalledApp
 
 /**
@@ -31,6 +32,7 @@ fun HomeMenuSheet(
     onDismiss: () -> Unit,
     onOpenWallpaper: () -> Unit,
     onAddWidget: () -> Unit,
+    onAddNativeWidget: (NativeWidgetKind) -> Unit,
     onAddPage: () -> Unit,
     onRemoveCurrentPage: () -> Unit,
     onCreateFolder: (String) -> Unit,
@@ -38,6 +40,7 @@ fun HomeMenuSheet(
     onOpenSettings: () -> Unit,
 ) {
     var showFolderDialog by remember { mutableStateOf(false) }
+    var showMiniWidgetDialog by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -87,10 +90,10 @@ fun HomeMenuSheet(
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HomeActionTile(
-                    icon = Icons.Rounded.VisibilityOff,
-                    label = if (ru) "Скрытые ($hiddenCount)" else "Hidden ($hiddenCount)",
+                    icon = Icons.Rounded.AutoAwesomeMosaic,
+                    label = if (ru) "Мини-виджет" else "Mini widget",
                     modifier = Modifier.weight(1f),
-                    onClick = { onDismiss(); onOpenHiddenApps() },
+                    onClick = { showMiniWidgetDialog = true },
                 )
                 HomeActionTile(
                     icon = Icons.Rounded.GridView,
@@ -99,22 +102,54 @@ fun HomeMenuSheet(
                     onClick = { onDismiss(); onOpenSettings() },
                 )
             }
-
-            if (pageCount > 1) {
-                TextButton(
-                    onClick = { onDismiss(); onRemoveCurrentPage() },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (ru) "Удалить экран ${currentPage + 1}" else "Remove page ${currentPage + 1}",
-                        maxLines = 1,
-                        softWrap = false,
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HomeActionTile(
+                    icon = Icons.Rounded.VisibilityOff,
+                    label = if (ru) "Скрытые ($hiddenCount)" else "Hidden ($hiddenCount)",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onDismiss(); onOpenHiddenApps() },
+                )
+                if (pageCount > 1) {
+                    HomeActionTile(
+                        icon = Icons.Rounded.DeleteOutline,
+                        label = if (ru) "Уд. экран ${currentPage + 1}" else "Del p.${currentPage + 1}",
+                        modifier = Modifier.weight(1f),
+                        onClick = { onDismiss(); onRemoveCurrentPage() },
                     )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }
+    }
+
+    if (showMiniWidgetDialog) {
+        AlertDialog(
+            onDismissRequest = { showMiniWidgetDialog = false },
+            title = { Text(if (ru) "Встроенный мини-виджет" else "Built-in mini widget") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NativeWidgetKind.entries.forEach { kind ->
+                        FilledTonalButton(
+                            onClick = {
+                                showMiniWidgetDialog = false
+                                onDismiss()
+                                onAddNativeWidget(kind)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(if (ru) kind.labelRu else kind.labelEn, maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showMiniWidgetDialog = false }) {
+                    Text(if (ru) "Отмена" else "Cancel", maxLines = 1, softWrap = false)
+                }
+            },
+        )
     }
 
     if (showFolderDialog) {

@@ -60,6 +60,23 @@ class LauncherStore(context: Context) {
                 }
             }
 
+            val nativeWidgets = mutableListOf<NativeWidgetItem>()
+            val nwArr = obj.optJSONArray("nativeWidgets") ?: JSONArray()
+            for (i in 0 until nwArr.length()) {
+                val w = nwArr.optJSONObject(i) ?: continue
+                val kind = runCatching { NativeWidgetKind.valueOf(w.optString("kind", "CLOCK")) }
+                    .getOrDefault(NativeWidgetKind.CLOCK)
+                nativeWidgets.add(
+                    NativeWidgetItem(
+                        id = w.optString("id", "nw_$i"),
+                        page = w.optInt("page", 0).coerceAtLeast(0),
+                        kind = kind,
+                        spanX = w.optInt("spanX", 4).coerceIn(1, 6),
+                        heightDp = w.optInt("heightDp", 110).coerceIn(68, 260),
+                    )
+                )
+            }
+
             val overrides = mutableMapOf<String, AppOverride>()
             val keys = ovObj.keys()
             while (keys.hasNext()) {
@@ -83,12 +100,18 @@ class LauncherStore(context: Context) {
                 showLabelsDock = obj.optBoolean("showLabelsDock", false),
                 showBadges = obj.optBoolean("showBadges", true),
                 showBadgeCounts = obj.optBoolean("showBadgeCounts", true),
+                useSubGrid = obj.optBoolean("useSubGrid", true),
                 dockMode = enumOrDefault(obj.optString("dockMode"), DockMode.AUTO),
                 dockAutoWrapThreshold = obj.optInt("dockAutoWrapThreshold", 6).coerceIn(4, 10),
+                gestureSwipeUp = enumOrDefault(obj.optString("gestureSwipeUp"), GestureAction.DRAWER),
+                gestureSwipeDown = enumOrDefault(obj.optString("gestureSwipeDown"), GestureAction.NOTIFICATIONS),
+                gestureDoubleTap = enumOrDefault(obj.optString("gestureDoubleTap"), GestureAction.SEARCH),
+                quickNote = obj.optString("quickNote", ""),
                 dockApps = jsonArrayToList(dockArr),
                 pages = pages,
                 folders = folders,
                 widgets = widgets,
+                nativeWidgets = nativeWidgets,
                 hiddenApps = jsonArrayToList(hiddenArr).toSet(),
                 overrides = overrides,
                 githubToken = obj.optString("githubToken", ""),
@@ -110,9 +133,27 @@ class LauncherStore(context: Context) {
         obj.put("showLabelsDock", config.showLabelsDock)
         obj.put("showBadges", config.showBadges)
         obj.put("showBadgeCounts", config.showBadgeCounts)
+        obj.put("useSubGrid", config.useSubGrid)
         obj.put("dockMode", config.dockMode.name)
         obj.put("dockAutoWrapThreshold", config.dockAutoWrapThreshold)
+        obj.put("gestureSwipeUp", config.gestureSwipeUp.name)
+        obj.put("gestureSwipeDown", config.gestureSwipeDown.name)
+        obj.put("gestureDoubleTap", config.gestureDoubleTap.name)
+        obj.put("quickNote", config.quickNote)
         obj.put("dockApps", JSONArray(config.dockApps))
+
+        val nwArr = JSONArray()
+        for (nw in config.nativeWidgets) {
+            nwArr.put(
+                JSONObject()
+                    .put("id", nw.id)
+                    .put("page", nw.page)
+                    .put("kind", nw.kind.name)
+                    .put("spanX", nw.spanX)
+                    .put("heightDp", nw.heightDp)
+            )
+        }
+        obj.put("nativeWidgets", nwArr)
 
         val pArr = JSONArray()
         for (page in config.pages) pArr.put(JSONArray(page))

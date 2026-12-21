@@ -15,6 +15,21 @@ enum class DockMode(val labelRu: String, val labelEn: String) {
     TWO_ROWS("2 строки", "2 rows"),
 }
 
+enum class GestureAction(val labelRu: String, val labelEn: String) {
+    DRAWER("Все приложения", "App drawer"),
+    SEARCH("Поиск", "Search"),
+    NOTIFICATIONS("Шторка уведомлений", "Notifications"),
+    HOME_MENU("Меню стола", "Home menu"),
+    SETTINGS("Настройки", "Settings"),
+    NONE("Нет", "None"),
+}
+
+enum class NativeWidgetKind(val labelRu: String, val labelEn: String) {
+    CLOCK("Часы и дата", "Clock & Date"),
+    CALENDAR("Мини-календарь", "Mini Calendar"),
+    NOTES("Быстрая заметка", "Quick Note"),
+}
+
 enum class AccordeeMode(val labelRu: String, val labelEn: String) {
     LIGHT("Светлая", "Light"),
     DARK("Тёмная", "Dark"),
@@ -51,6 +66,14 @@ data class PlacedWidget(
     val heightDp: Int = 140,
 )
 
+data class NativeWidgetItem(
+    val id: String,
+    val page: Int = 0,
+    val kind: NativeWidgetKind = NativeWidgetKind.CLOCK,
+    val spanX: Int = 4,
+    val heightDp: Int = 110,
+)
+
 data class LauncherConfig(
     val lang: String = "ru",
     val themeMode: AccordeeMode = AccordeeMode.DARK,
@@ -58,16 +81,22 @@ data class LauncherConfig(
     val mask: IconMask = IconMask.SQUIRCLE,
     val gridCols: Int = 4,
     val gridRows: Int = 5,
+    val useSubGrid: Boolean = true,
     val showLabelsHome: Boolean = true,
     val showLabelsDock: Boolean = false,
     val showBadges: Boolean = true,
     val showBadgeCounts: Boolean = true,
     val dockMode: DockMode = DockMode.AUTO,
     val dockAutoWrapThreshold: Int = 6,
+    val gestureSwipeUp: GestureAction = GestureAction.DRAWER,
+    val gestureSwipeDown: GestureAction = GestureAction.NOTIFICATIONS,
+    val gestureDoubleTap: GestureAction = GestureAction.SEARCH,
+    val quickNote: String = "",
     val dockApps: List<String> = emptyList(),
     val pages: List<List<String>> = listOf(emptyList()),
     val folders: List<HomeFolder> = emptyList(),
     val widgets: List<PlacedWidget> = emptyList(),
+    val nativeWidgets: List<NativeWidgetItem> = emptyList(),
     val hiddenApps: Set<String> = emptySet(),
     val overrides: Map<String, AppOverride> = emptyMap(),
     val githubToken: String = "",

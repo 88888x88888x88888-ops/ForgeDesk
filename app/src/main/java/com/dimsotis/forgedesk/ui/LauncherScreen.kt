@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.dimsotis.forgedesk.core.apps.AppSearchIndex
+import com.dimsotis.forgedesk.core.widgets.NativeMiniWidgetCard
 import com.dimsotis.forgedesk.data.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -79,6 +81,8 @@ fun LauncherScreen(
     onOpenAppInfo: (String) -> Unit,
     onOpenWallpaperPicker: () -> Unit,
     onOpenNotificationAccess: () -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
     onRequestAddWidget: (Int) -> Unit,
     onRemoveWidget: (PlacedWidget) -> Unit,
     updateInfo: UpdateInfo?,
@@ -248,6 +252,16 @@ fun LauncherScreen(
         }
     }
 
+    fun performGesture(action: GestureAction) {
+        when (action) {
+            GestureAction.DRAWER, GestureAction.SEARCH -> onSetDrawerOpen(true)
+            GestureAction.NOTIFICATIONS -> onExpandNotifications()
+            GestureAction.HOME_MENU -> homeMenuOpen = true
+            GestureAction.SETTINGS -> onSetSettingsOpen(true)
+            GestureAction.NONE -> Unit
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -261,25 +275,26 @@ fun LauncherScreen(
                     )
                 )
             )
-            // Long-press ANY empty space on the desktop -> opens Home Menu!
-            .pointerInput(drawerOpen, settingsOpen, homeMenuOpen, isDragging) {
+            // Long-press ANY empty space -> Home Menu; Double-tap -> configured gesture!
+            .pointerInput(drawerOpen, settingsOpen, homeMenuOpen, isDragging, config.gestureDoubleTap) {
                 detectTapGestures(
                     onLongPress = {
-                        if (!drawerOpen && !settingsOpen && !isDragging) {
-                            homeMenuOpen = true
-                        }
-                    }
+                        if (!drawerOpen && !settingsOpen && !isDragging) homeMenuOpen = true
+                    },
+                    onDoubleTap = {
+                        if (!drawerOpen && !settingsOpen && !isDragging) performGesture(config.gestureDoubleTap)
+                    },
                 )
             }
-            .pointerInput(drawerOpen, settingsOpen, homeMenuOpen, isDragging) {
+            .pointerInput(drawerOpen, settingsOpen, homeMenuOpen, isDragging, config.gestureSwipeUp, config.gestureSwipeDown) {
                 var totalDrag = 0f
                 detectVerticalDragGestures(
                     onDragStart = { totalDrag = 0f },
                     onVerticalDrag = { _, dragAmount -> totalDrag += dragAmount },
                     onDragEnd = {
                         if (!drawerOpen && !settingsOpen && !homeMenuOpen && !isDragging) {
-                            if (totalDrag < -75f) onSetDrawerOpen(true)
-                            else if (totalDrag > 95f) onExpandNotifications()
+                            if (totalDrag < -75f) performGesture(config.gestureSwipeUp)
+                            else if (totalDrag > 95f) performGesture(config.gestureSwipeDown)
                         }
                     },
                 )
@@ -359,15 +374,17 @@ fun LauncherScreen(
                 }
             }
 
-            // Multi-page Home Screen (HorizontalPager)
+            // Multi-page Home Screen (HorizontalPager, lazy: current + 1 neighbor)
             HorizontalPager(
                 state = pagerState,
+                beyondViewportPageCount = 1,
                 userScrollEnabled = !isDragging,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
             ) { pageIndex ->
                 val pageWidgets = config.widgets.filter { it.page == pageIndex }
+                val pageNativeWidgets = config.nativeWidgets.filter { it.page == pageIndex }
                 val pageFolders = config.folders.filter { it.page == pageIndex }
                 val pageApps = safePages.getOrElse(pageIndex) { emptyList() }
                     .filter { it !in config.hiddenApps }
@@ -388,7 +405,37 @@ fun LauncherScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        // Widgets placed on this page
+                        // Built-in zero-IPC Native Mini-Widgets (Clock, Calendar, Quick Notes)
+                        items(
+                            items = pageNativeWidgets,
+                            key = { "nw_${it.id}" },
+                            span = { GridItemSpan(config.gridCols) },
+                        ) { nw ->
+                            NativeMiniWidgetCard(
+                                item = nw,
+                                ru = ru,
+                                quickNote = config.quickNote,
+                                onUpdateNote = { text -> onUpdateConfig(config.copy(quickNote = text)) },
+                                onResizeHeight = { newH ->
+                                    onUpdateConfig(
+                                        config.copy(
+                                            nativeWidgets = config.nativeWidgets.map {
+                                                if (it.id == nw.id) it.copy(heightDp = newH) else it
+                                            }
+                                        )
+                                    )
+                                },
+                                onRemove = {
+                                    onUpdateConfig(
+                                        config.copy(
+                                            nativeWidgets = config.nativeWidgets.filterNot { it.id == nw.id }
+                                        )
+                                    )
+                                },
+                            )
+                        }
+
+                        // System widgets placed on this page (with live height resize − / +)
                         items(
                             items = pageWidgets,
                             key = { "wid_${it.appWidgetId}" },
@@ -410,21 +457,38 @@ fun LauncherScreen(
                                             Text(placed.label, color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
                                         }
                                     }
-                                    IconButton(
-                                        onClick = { onRemoveWidget(placed) },
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(4.dp)
-                                            .size(26.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.45f)),
+                                    Row(
+                                        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
-                                        Icon(
-                                            Icons.Rounded.Close,
-                                            contentDescription = if (ru) "Убрать виджет" else "Remove widget",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp),
-                                        )
+                                        IconButton(
+                                            onClick = {
+                                                val nextH = (placed.heightDp - 24).coerceAtLeast(76)
+                                                onUpdateConfig(config.copy(widgets = config.widgets.map {
+                                                    if (it.appWidgetId == placed.appWidgetId) it.copy(heightDp = nextH) else it
+                                                }))
+                                            },
+                                            modifier = Modifier.size(24.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
+                                        ) {
+                                            Icon(Icons.Rounded.Remove, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                val nextH = (placed.heightDp + 24).coerceAtMost(360)
+                                                onUpdateConfig(config.copy(widgets = config.widgets.map {
+                                                    if (it.appWidgetId == placed.appWidgetId) it.copy(heightDp = nextH) else it
+                                                }))
+                                            },
+                                            modifier = Modifier.size(24.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
+                                        ) {
+                                            Icon(Icons.Rounded.Add, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                        }
+                                        IconButton(
+                                            onClick = { onRemoveWidget(placed) },
+                                            modifier = Modifier.size(24.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
+                                        ) {
+                                            Icon(Icons.Rounded.Close, if (ru) "Убрать виджет" else "Remove widget", tint = Color.White, modifier = Modifier.size(13.dp))
+                                        }
                                     }
                                 }
                             }
@@ -522,7 +586,7 @@ fun LauncherScreen(
                         }
                     }
 
-                    if (pageWidgets.isEmpty() && pageFolders.isEmpty() && pageApps.isEmpty()) {
+                    if (pageWidgets.isEmpty() && pageNativeWidgets.isEmpty() && pageFolders.isEmpty() && pageApps.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
                                 text = if (ru) {
@@ -766,15 +830,7 @@ fun LauncherScreen(
             exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
         ) {
             val filtered = remember(visibleApps, searchQuery) {
-                if (searchQuery.isBlank()) visibleApps
-                else {
-                    val q = searchQuery.trim().lowercase()
-                    visibleApps.filter {
-                        it.displayLabel.lowercase().contains(q) ||
-                            it.systemLabel.lowercase().contains(q) ||
-                            it.packageName.lowercase().contains(q)
-                    }
-                }
+                AppSearchIndex.search(visibleApps, searchQuery)
             }
             Surface(
                 color = MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
@@ -947,6 +1003,16 @@ fun LauncherScreen(
                 onDismiss = { homeMenuOpen = false },
                 onOpenWallpaper = onOpenWallpaperPicker,
                 onAddWidget = { onRequestAddWidget(pagerState.currentPage) },
+                onAddNativeWidget = { kind ->
+                    val nw = NativeWidgetItem(
+                        id = "nw_${System.currentTimeMillis()}",
+                        page = pagerState.currentPage,
+                        kind = kind,
+                        spanX = config.gridCols,
+                        heightDp = if (kind == NativeWidgetKind.NOTES) 118 else 104,
+                    )
+                    onUpdateConfig(config.copy(nativeWidgets = config.nativeWidgets + nw))
+                },
                 onAddPage = {
                     val nextPages = safePages + listOf(emptyList())
                     onUpdateConfig(config.copy(pages = nextPages))
@@ -1085,6 +1151,8 @@ fun LauncherScreen(
                 onUpdateConfig = onUpdateConfig,
                 onSetDefaultLauncher = onSetDefaultLauncher,
                 onOpenNotificationAccess = onOpenNotificationAccess,
+                onExportBackup = onExportBackup,
+                onImportBackup = onImportBackup,
                 onCheckUpdates = onCheckUpdates,
                 onInstallUpdate = onInstallUpdate,
                 onDismiss = { onSetSettingsOpen(false) },
