@@ -36,6 +36,7 @@ fun HomeMenuSheet(
     onAddPage: () -> Unit,
     onRemoveCurrentPage: () -> Unit,
     onCreateFolder: (String) -> Unit,
+    onStartMultiSelect: () -> Unit,
     onOpenHiddenApps: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -104,20 +105,30 @@ fun HomeMenuSheet(
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HomeActionTile(
+                    icon = Icons.Rounded.Checklist,
+                    label = if (ru) "Выбрать иконки" else "Select icons",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onDismiss(); onStartMultiSelect() },
+                )
+                HomeActionTile(
                     icon = Icons.Rounded.VisibilityOff,
                     label = if (ru) "Скрытые ($hiddenCount)" else "Hidden ($hiddenCount)",
                     modifier = Modifier.weight(1f),
                     onClick = { onDismiss(); onOpenHiddenApps() },
                 )
-                if (pageCount > 1) {
-                    HomeActionTile(
-                        icon = Icons.Rounded.DeleteOutline,
-                        label = if (ru) "Уд. экран ${currentPage + 1}" else "Del p.${currentPage + 1}",
-                        modifier = Modifier.weight(1f),
-                        onClick = { onDismiss(); onRemoveCurrentPage() },
+            }
+            if (pageCount > 1) {
+                TextButton(
+                    onClick = { onDismiss(); onRemoveCurrentPage() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (ru) "Удалить экран ${currentPage + 1}" else "Remove page ${currentPage + 1}",
+                        maxLines = 1,
+                        softWrap = false,
                     )
-                } else {
-                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }

@@ -28,6 +28,18 @@ enum class NativeWidgetKind(val labelRu: String, val labelEn: String) {
     CLOCK("Часы и дата", "Clock & Date"),
     CALENDAR("Мини-календарь", "Mini Calendar"),
     NOTES("Быстрая заметка", "Quick Note"),
+    STACK("Стек виджетов (свайп)", "Widget Stack (swipe)"),
+}
+
+enum class DrawerViewMode { GRID, LIST }
+
+enum class AppCategory(val labelRu: String, val labelEn: String) {
+    ALL("Все", "All"),
+    SOCIAL("Соцсети", "Social"),
+    GAMES("Игры", "Games"),
+    MEDIA("Медиа", "Media"),
+    TOOLS("Инструменты", "Tools"),
+    OTHER("Другое", "Other"),
 }
 
 enum class AccordeeMode(val labelRu: String, val labelEn: String) {
@@ -86,6 +98,9 @@ data class LauncherConfig(
     val showLabelsDock: Boolean = false,
     val showBadges: Boolean = true,
     val showBadgeCounts: Boolean = true,
+    val oneHandedMode: Boolean = false,
+    val drawerViewMode: DrawerViewMode = DrawerViewMode.GRID,
+    val hiddenAppsPin: String = "",
     val dockMode: DockMode = DockMode.AUTO,
     val dockAutoWrapThreshold: Int = 6,
     val gestureSwipeUp: GestureAction = GestureAction.DRAWER,

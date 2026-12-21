@@ -100,6 +100,9 @@ class LauncherStore(context: Context) {
                 showLabelsDock = obj.optBoolean("showLabelsDock", false),
                 showBadges = obj.optBoolean("showBadges", true),
                 showBadgeCounts = obj.optBoolean("showBadgeCounts", true),
+                oneHandedMode = obj.optBoolean("oneHandedMode", false),
+                drawerViewMode = enumOrDefault(obj.optString("drawerViewMode"), DrawerViewMode.GRID),
+                hiddenAppsPin = obj.optString("hiddenAppsPin", ""),
                 useSubGrid = obj.optBoolean("useSubGrid", true),
                 dockMode = enumOrDefault(obj.optString("dockMode"), DockMode.AUTO),
                 dockAutoWrapThreshold = obj.optInt("dockAutoWrapThreshold", 6).coerceIn(4, 10),
@@ -133,6 +136,9 @@ class LauncherStore(context: Context) {
         obj.put("showLabelsDock", config.showLabelsDock)
         obj.put("showBadges", config.showBadges)
         obj.put("showBadgeCounts", config.showBadgeCounts)
+        obj.put("oneHandedMode", config.oneHandedMode)
+        obj.put("drawerViewMode", config.drawerViewMode.name)
+        obj.put("hiddenAppsPin", config.hiddenAppsPin)
         obj.put("useSubGrid", config.useSubGrid)
         obj.put("dockMode", config.dockMode.name)
         obj.put("dockAutoWrapThreshold", config.dockAutoWrapThreshold)

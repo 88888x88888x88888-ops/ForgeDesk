@@ -3,6 +3,8 @@ package com.dimsotis.forgedesk.core.widgets
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -55,6 +57,31 @@ fun NativeMiniWidgetCard(
                     text = quickNote,
                     onClick = { editingNote = true },
                 )
+                NativeWidgetKind.STACK -> {
+                    val stackState = rememberPagerState(initialPage = 0, pageCount = { 3 })
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        HorizontalPager(state = stackState, modifier = Modifier.fillMaxSize()) { page ->
+                            when (page) {
+                                0 -> ClockMiniContent(ru)
+                                1 -> CalendarMiniContent(ru)
+                                else -> NotesMiniContent(ru = ru, text = quickNote, onClick = { editingNote = true })
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            repeat(3) { idx ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(if (stackState.currentPage == idx) 6.dp else 4.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = if (stackState.currentPage == idx) 0.95f else 0.4f))
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // Compact top-right resize / remove overlay controls

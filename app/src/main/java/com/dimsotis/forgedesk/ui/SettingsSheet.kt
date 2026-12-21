@@ -288,6 +288,31 @@ fun SettingsSheet(
                 )
             }
 
+            SettingsCard(title = if (ru) "Эргономика и приватность" else "Ergonomics & Privacy") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(if (ru) "Режим одной руки (всё ниже)" else "One-handed reach mode")
+                    Switch(
+                        checked = config.oneHandedMode,
+                        onCheckedChange = { onUpdateConfig(config.copy(oneHandedMode = it)) },
+                    )
+                }
+                OutlinedTextField(
+                    value = config.hiddenAppsPin,
+                    onValueChange = { raw ->
+                        val digits = raw.filter { it.isDigit() }.take(6)
+                        onUpdateConfig(config.copy(hiddenAppsPin = digits))
+                    },
+                    label = { Text(if (ru) "PIN на скрытые приложения (пусто = без PIN)" else "Hidden apps PIN (blank = off)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
             SettingsCard(title = if (ru) "Бэкап раскладки (JSON)" else "Layout backup (JSON)") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

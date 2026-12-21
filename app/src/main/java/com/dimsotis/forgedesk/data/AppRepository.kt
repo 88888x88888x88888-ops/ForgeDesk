@@ -143,6 +143,16 @@ class AppRepository(private val context: Context) {
         } catch (_: Exception) {}
     }
 
+    fun searchWeb(query: String) {
+        try {
+            val url = "https://www.google.com/search?q=" + Uri.encode(query.trim())
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {}
+    }
+
     @SuppressLint("WrongConstant")
     fun expandNotifications() {
         try {

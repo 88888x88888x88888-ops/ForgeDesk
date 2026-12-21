@@ -10,17 +10,22 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items as listItems
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -54,6 +59,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.dimsotis.forgedesk.core.apps.AppCategorizer
 import com.dimsotis.forgedesk.core.apps.AppSearchIndex
 import com.dimsotis.forgedesk.core.widgets.NativeMiniWidgetCard
 import com.dimsotis.forgedesk.data.*
@@ -83,6 +89,7 @@ fun LauncherScreen(
     onOpenNotificationAccess: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
+    onSearchWeb: (String) -> Unit,
     onRequestAddWidget: (Int) -> Unit,
     onRemoveWidget: (PlacedWidget) -> Unit,
     updateInfo: UpdateInfo?,
@@ -103,7 +110,15 @@ fun LauncherScreen(
     var openFolder by remember { mutableStateOf<HomeFolder?>(null) }
     var homeMenuOpen by remember { mutableStateOf(false) }
     var hiddenAppsOpen by remember { mutableStateOf(false) }
+    var hiddenPinPromptOpen by remember { mutableStateOf(false) }
+    var multiSelectMode by remember { mutableStateOf(false) }
+    var selectedPkgs by remember { mutableStateOf<Set<String>>(emptySet()) }
     var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(AppCategory.ALL) }
+
+    fun toggleSelection(pkg: String) {
+        selectedPkgs = if (pkg in selectedPkgs) selectedPkgs - pkg else selectedPkgs + pkg
+    }
 
     val safePages = remember(config.pages) {
         if (config.pages.isEmpty()) listOf(emptyList()) else config.pages
@@ -224,7 +239,36 @@ fun LauncherScreen(
             return
         }
 
-        // Drop onto Home Page (reorder to target slot or append to current page)
+        // Drop onto Home Page:
+        //   - Center of another icon (middle 60%) -> merge BOTH icons into a brand-new folder!
+        //   - Outer edge of another icon -> reorder right next to it.
+        //   - Empty area -> move onto current page.
+        val droppedEntry = appBounds.entries.firstOrNull { (other, r) ->
+            other != pkg && r.contains(dragPosInRoot)
+        }
+        if (droppedEntry != null) {
+            val (otherPkg, rect) = droppedEntry
+            val relX = (dragPosInRoot.x - rect.left) / rect.width.coerceAtLeast(1f)
+            if (relX in 0.20f..0.80f) {
+                val cleanedPages = nextPages.map { list -> list.filterNot { it == pkg || it == otherPkg } }
+                val nextDock = config.dockApps.filterNot { it == pkg || it == otherPkg }
+                val newFolder = HomeFolder(
+                    id = "fld_${System.currentTimeMillis()}",
+                    name = if (ru) "Папка" else "Folder",
+                    page = curPage,
+                    apps = listOf(otherPkg, pkg),
+                )
+                onUpdateConfig(
+                    config.copy(
+                        pages = cleanedPages,
+                        dockApps = nextDock,
+                        folders = config.folders + newFolder,
+                    )
+                )
+                return
+            }
+        }
+
         for (p in nextPages) p.remove(pkg)
         val nextDock = config.dockApps.filterNot { it == pkg }
         val targetList = nextPages[curPage]
@@ -381,7 +425,8 @@ fun LauncherScreen(
                 userScrollEnabled = !isDragging,
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .padding(top = if (config.oneHandedMode) 150.dp else 0.dp),
             ) { pageIndex ->
                 val pageWidgets = config.widgets.filter { it.page == pageIndex }
                 val pageNativeWidgets = config.nativeWidgets.filter { it.page == pageIndex }
@@ -575,11 +620,14 @@ fun LauncherScreen(
                                     mask = config.mask,
                                     showLabel = config.showLabelsHome,
                                     labelColor = Color.White,
-                                    highlighted = isDropTarget,
+                                    highlighted = isDropTarget || (multiSelectMode && app.packageName in selectedPkgs),
                                     badgeCount = if (config.showBadges) (badgeCounts[app.packageName] ?: 0) else 0,
                                     showBadgeCounts = config.showBadgeCounts,
                                     handleLongClickInternally = false,
-                                    onClick = { if (!isDragging) onLaunchApp(app) },
+                                    onClick = {
+                                        if (multiSelectMode) toggleSelection(app.packageName)
+                                        else if (!isDragging) onLaunchApp(app)
+                                    },
                                     onLongClick = {},
                                 )
                             }
@@ -598,6 +646,72 @@ fun LauncherScreen(
                                 fontSize = 13.sp,
                                 style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.7f), Offset(0f, 1f), 4f)),
                             )
+                        }
+                    }
+                }
+            }
+
+            // Compact multi-select action bar (only shown when activated from Home Menu -> Select icons)
+            AnimatedVisibility(visible = multiSelectMode) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = if (ru) "Выбрано: ${selectedPkgs.size}" else "Selected: ${selectedPkgs.size}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.weight(1f).padding(start = 6.dp),
+                        )
+                        TextButton(
+                            enabled = selectedPkgs.isNotEmpty(),
+                            onClick = {
+                                val moving = selectedPkgs
+                                val newFolder = HomeFolder(
+                                    id = "fld_${System.currentTimeMillis()}",
+                                    name = if (ru) "Папка" else "Folder",
+                                    page = pagerState.currentPage,
+                                    apps = moving.toList(),
+                                )
+                                val nextPages = safePages.map { list -> list.filterNot { it in moving } }
+                                val nextDock = config.dockApps.filterNot { it in moving }
+                                onUpdateConfig(config.copy(pages = nextPages, dockApps = nextDock, folders = config.folders + newFolder))
+                                selectedPkgs = emptySet()
+                                multiSelectMode = false
+                            },
+                        ) {
+                            Text(if (ru) "В папку" else "Folder", maxLines = 1, softWrap = false, fontSize = 12.sp)
+                        }
+                        TextButton(
+                            enabled = selectedPkgs.isNotEmpty(),
+                            onClick = {
+                                val moving = selectedPkgs
+                                val mutable = safePages.map { list -> list.filterNot { it in moving }.toMutableList() }.toMutableList()
+                                val cur = pagerState.currentPage.coerceIn(0, mutable.lastIndex)
+                                for (p in moving) mutable[cur].add(p)
+                                onUpdateConfig(config.copy(pages = mutable, dockApps = config.dockApps.filterNot { it in moving }))
+                                selectedPkgs = emptySet()
+                                multiSelectMode = false
+                            },
+                        ) {
+                            Text(if (ru) "Сюда" else "Here", maxLines = 1, softWrap = false, fontSize = 12.sp)
+                        }
+                        IconButton(
+                            onClick = {
+                                selectedPkgs = emptySet()
+                                multiSelectMode = false
+                            },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -823,14 +937,18 @@ fun LauncherScreen(
             }
         }
 
-        // Swipe-up App Drawer
+        // Swipe-up App Drawer (Grid / Vertical List + Category Tabs + Web Search!)
         AnimatedVisibility(
             visible = drawerOpen,
             enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
         ) {
-            val filtered = remember(visibleApps, searchQuery) {
-                AppSearchIndex.search(visibleApps, searchQuery)
+            val catApps = remember(visibleApps, selectedCategory) {
+                if (selectedCategory == AppCategory.ALL) visibleApps
+                else visibleApps.filter { AppCategorizer.categorize(it) == selectedCategory }
+            }
+            val filtered = remember(catApps, searchQuery) {
+                AppSearchIndex.search(catApps, searchQuery)
             }
             Surface(
                 color = MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
@@ -846,7 +964,7 @@ fun LauncherScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         OutlinedTextField(
                             value = searchQuery,
@@ -864,33 +982,131 @@ fun LauncherScreen(
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.weight(1f),
                         )
+                        IconButton(
+                            onClick = {
+                                val next = if (config.drawerViewMode == DrawerViewMode.GRID) DrawerViewMode.LIST else DrawerViewMode.GRID
+                                onUpdateConfig(config.copy(drawerViewMode = next))
+                            }
+                        ) {
+                            Icon(
+                                if (config.drawerViewMode == DrawerViewMode.GRID) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+                                contentDescription = if (ru) "Вид списка" else "Toggle view",
+                            )
+                        }
                         IconButton(onClick = { onSetDrawerOpen(false) }) {
                             Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null)
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(config.gridCols),
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Spacer(Modifier.height(8.dp))
+                    // Category filter tabs
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        items(filtered, key = { it.packageName }) { app ->
-                            AppTile(
-                                app = app,
-                                icon = iconLoader(app),
-                                iconSize = 52.dp,
-                                mask = config.mask,
-                                showLabel = true,
-                                labelColor = MaterialTheme.colorScheme.onSurface,
-                                badgeCount = if (config.showBadges) (badgeCounts[app.packageName] ?: 0) else 0,
-                                showBadgeCounts = config.showBadgeCounts,
-                                onClick = {
-                                    onSetDrawerOpen(false)
-                                    onLaunchApp(app)
+                        AppCategory.entries.forEach { cat ->
+                            FilterChip(
+                                selected = selectedCategory == cat,
+                                onClick = { selectedCategory = cat },
+                                label = {
+                                    Text(
+                                        if (ru) cat.labelRu else cat.labelEn,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        fontSize = 11.5.sp,
+                                    )
                                 },
-                                onLongClick = { editingApp = app },
                             )
+                        }
+                    }
+                    if (searchQuery.trim().isNotEmpty()) {
+                        TextButton(
+                            onClick = { onSearchWeb(searchQuery) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (ru) "Искать в вебе: «${searchQuery.trim()}»" else "Search web: \"${searchQuery.trim()}\"",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    if (config.drawerViewMode == DrawerViewMode.GRID) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(config.gridCols),
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(filtered, key = { it.packageName }) { app ->
+                                AppTile(
+                                    app = app,
+                                    icon = iconLoader(app),
+                                    iconSize = 52.dp,
+                                    mask = config.mask,
+                                    showLabel = true,
+                                    labelColor = MaterialTheme.colorScheme.onSurface,
+                                    badgeCount = if (config.showBadges) (badgeCounts[app.packageName] ?: 0) else 0,
+                                    showBadgeCounts = config.showBadgeCounts,
+                                    onClick = {
+                                        onSetDrawerOpen(false)
+                                        onLaunchApp(app)
+                                    },
+                                    onLongClick = { editingApp = app },
+                                )
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            listItems(filtered, key = { it.packageName }) { app ->
+                                val icon = iconLoader(app)
+                                val unread = if (config.showBadges) (badgeCounts[app.packageName] ?: 0) else 0
+                                val shape = when (config.mask) {
+                                    IconMask.CIRCLE -> CircleShape
+                                    IconMask.NONE -> RoundedCornerShape(0.dp)
+                                    else -> RoundedCornerShape(10.dp)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .combinedClickable(
+                                            onClick = {
+                                                onSetDrawerOpen(false)
+                                                onLaunchApp(app)
+                                            },
+                                            onLongClick = { editingApp = app },
+                                        )
+                                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    if (icon != null) {
+                                        Image(
+                                            bitmap = icon,
+                                            contentDescription = app.displayLabel,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(40.dp).clip(shape),
+                                        )
+                                    }
+                                    Text(
+                                        text = app.displayLabel,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (unread > 0) {
+                                        NotificationBadge(count = unread, showCount = config.showBadgeCounts)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1040,8 +1256,61 @@ fun LauncherScreen(
                     )
                     onUpdateConfig(config.copy(folders = config.folders + folder))
                 },
-                onOpenHiddenApps = { hiddenAppsOpen = true },
+                onStartMultiSelect = {
+                    selectedPkgs = emptySet()
+                    multiSelectMode = true
+                },
+                onOpenHiddenApps = {
+                    if (config.hiddenAppsPin.isNotBlank()) hiddenPinPromptOpen = true
+                    else hiddenAppsOpen = true
+                },
                 onOpenSettings = { onSetSettingsOpen(true) },
+            )
+        }
+
+        if (hiddenPinPromptOpen) {
+            var pinInput by remember { mutableStateOf("") }
+            var pinError by remember { mutableStateOf(false) }
+            AlertDialog(
+                onDismissRequest = { hiddenPinPromptOpen = false },
+                title = { Text(if (ru) "Введите PIN" else "Enter PIN") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = pinInput,
+                            onValueChange = { pinInput = it.filter { c -> c.isDigit() }.take(6); pinError = false },
+                            label = { Text(if (ru) "PIN-код" else "PIN code") },
+                            singleLine = true,
+                            isError = pinError,
+                        )
+                        if (pinError) {
+                            Text(
+                                if (ru) "Неверный PIN" else "Wrong PIN",
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            if (pinInput == config.hiddenAppsPin) {
+                                hiddenPinPromptOpen = false
+                                hiddenAppsOpen = true
+                            } else {
+                                pinError = true
+                            }
+                        }
+                    ) {
+                        Text(if (ru) "Открыть" else "Unlock", maxLines = 1, softWrap = false)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { hiddenPinPromptOpen = false }) {
+                        Text(if (ru) "Отмена" else "Cancel", maxLines = 1, softWrap = false)
+                    }
+                },
             )
         }
 

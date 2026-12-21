@@ -250,6 +250,7 @@ class MainActivity : ComponentActivity() {
                     onOpenNotificationAccess = { NotificationBadgeService.openSettings(applicationContext) },
                     onExportBackup = { exportBackup.launch("ForgeDesk-backup.json") },
                     onImportBackup = { importBackup.launch(arrayOf("application/json", "text/plain")) },
+                    onSearchWeb = { repo.searchWeb(it) },
                     onRequestAddWidget = { page ->
                         pendingWidgetPage = page
                         val id = appWidgetHost.allocateAppWidgetId()

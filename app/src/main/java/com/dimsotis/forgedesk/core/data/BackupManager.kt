@@ -23,6 +23,9 @@ object BackupManager {
         obj.put("showLabelsDock", config.showLabelsDock)
         obj.put("showBadges", config.showBadges)
         obj.put("showBadgeCounts", config.showBadgeCounts)
+        obj.put("oneHandedMode", config.oneHandedMode)
+        obj.put("drawerViewMode", config.drawerViewMode.name)
+        obj.put("hiddenAppsPin", config.hiddenAppsPin)
         obj.put("dockMode", config.dockMode.name)
         obj.put("dockAutoWrapThreshold", config.dockAutoWrapThreshold)
         obj.put("gestureSwipeUp", config.gestureSwipeUp.name)
@@ -140,6 +143,9 @@ object BackupManager {
                 showLabelsDock = obj.optBoolean("showLabelsDock", existing.showLabelsDock),
                 showBadges = obj.optBoolean("showBadges", existing.showBadges),
                 showBadgeCounts = obj.optBoolean("showBadgeCounts", existing.showBadgeCounts),
+                oneHandedMode = obj.optBoolean("oneHandedMode", existing.oneHandedMode),
+                drawerViewMode = enumOrDefault(obj.optString("drawerViewMode"), existing.drawerViewMode),
+                hiddenAppsPin = obj.optString("hiddenAppsPin", existing.hiddenAppsPin),
                 dockMode = enumOrDefault(obj.optString("dockMode"), existing.dockMode),
                 dockAutoWrapThreshold = obj.optInt("dockAutoWrapThreshold", existing.dockAutoWrapThreshold).coerceIn(4, 10),
                 gestureSwipeUp = enumOrDefault(obj.optString("gestureSwipeUp"), existing.gestureSwipeUp),
