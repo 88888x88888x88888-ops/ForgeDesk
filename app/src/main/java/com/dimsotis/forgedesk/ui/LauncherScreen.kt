@@ -10,8 +10,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
@@ -30,14 +30,21 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -81,67 +88,76 @@ fun LauncherScreen(
 ) {
     val ru = config.lang == "ru"
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
+
     var editingApp by remember { mutableStateOf<InstalledApp?>(null) }
     var editingFolder by remember { mutableStateOf<HomeFolder?>(null) }
     var openFolder by remember { mutableStateOf<HomeFolder?>(null) }
     var homeMenuOpen by remember { mutableStateOf(false) }
     var hiddenAppsOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    // Multi-select & bulk move state across pages, dock, and folders
-    var selectedPkgs by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var moveToFolderDialog by remember { mutableStateOf(false) }
-    val selectionMode = selectedPkgs.isNotEmpty()
-
-    fun toggleSelection(pkg: String) {
-        selectedPkgs = if (pkg in selectedPkgs) selectedPkgs - pkg else selectedPkgs + pkg
-    }
 
     val safePages = remember(config.pages) {
         if (config.pages.isEmpty()) listOf(emptyList()) else config.pages
     }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { safePages.size })
 
-    fun moveSelectedToPage(targetPage: Int, createNewPage: Boolean = false) {
-        val moving = selectedPkgs
-        if (moving.isEmpty()) return
-        val basePages = if (config.pages.isEmpty()) listOf(emptyList()) else config.pages
-        val mutable = basePages.map { list -> list.filterNot { it in moving }.toMutableList() }.toMutableList()
-        val destIdx = if (createNewPage) {
-            mutable.add(mutableListOf())
-            mutable.lastIndex
-        } else {
-            targetPage.coerceIn(0, mutable.lastIndex)
-        }
-        for (pkg in moving) {
-            if (pkg !in mutable[destIdx]) mutable[destIdx].add(pkg)
-        }
-        // Also remove from dock if user explicitly moves them onto a desktop page
-        onUpdateConfig(config.copy(pages = mutable, dockApps = config.dockApps.filterNot { it in moving }))
-        selectedPkgs = emptySet()
-        if (createNewPage) {
-            scope.launch { pagerState.animateScrollToPage(destIdx) }
-        }
+    // Classic drag-and-drop state
+    var rootWidthPx by remember { mutableFloatStateOf(0f) }
+    var dockBounds by remember { mutableStateOf(Rect.Zero) }
+    val appBounds = remember { mutableStateMapOf<String, Rect>() }
+    val folderBounds = remember { mutableStateMapOf<String, Rect>() }
+
+    var draggedApp by remember { mutableStateOf<InstalledApp?>(null) }
+    var dragFromDock by remember { mutableStateOf(false) }
+    var dragStartInRoot by remember { mutableStateOf(Offset.Zero) }
+    var dragPosInRoot by remember { mutableStateOf(Offset.Zero) }
+    var dragMoved by remember { mutableStateOf(false) }
+    var edgeFlipToken by remember { mutableIntStateOf(0) }
+
+    val isDragging = draggedApp != null
+    val hoverDock = isDragging && dockBounds.contains(dragPosInRoot)
+    val hoverFolderId = remember(isDragging, dragPosInRoot, folderBounds.size) {
+        if (!isDragging) null
+        else folderBounds.entries.firstOrNull { (_, r) -> r.contains(dragPosInRoot) }?.key
+    }
+    val hoverAppPkg = remember(isDragging, dragPosInRoot, draggedApp, appBounds.size) {
+        if (!isDragging) null
+        else appBounds.entries.firstOrNull { (pkg, r) ->
+            pkg != draggedApp?.packageName && r.contains(dragPosInRoot)
+        }?.key
     }
 
-    fun moveSelectedToDock() {
-        val moving = selectedPkgs
-        if (moving.isEmpty()) return
-        val nextDock = config.dockApps + moving.filterNot { it in config.dockApps }
-        val nextPages = (if (config.pages.isEmpty()) listOf(emptyList()) else config.pages)
-            .map { list -> list.filterNot { it in moving } }
-        onUpdateConfig(config.copy(pages = nextPages, dockApps = nextDock))
-        selectedPkgs = emptySet()
-    }
-
-    fun removeSelectedFromHome() {
-        val moving = selectedPkgs
-        if (moving.isEmpty()) return
-        val nextPages = (if (config.pages.isEmpty()) listOf(emptyList()) else config.pages)
-            .map { list -> list.filterNot { it in moving } }
-        val nextDock = config.dockApps.filterNot { it in moving }
-        onUpdateConfig(config.copy(pages = nextPages, dockApps = nextDock))
-        selectedPkgs = emptySet()
+    // Auto-flip page when holding dragged icon at left/right edge (~550ms)
+    val edgeWidthPx = with(density) { 44.dp.toPx() }
+    LaunchedEffect(isDragging, dragPosInRoot.x, rootWidthPx, edgeFlipToken) {
+        if (!isDragging || rootWidthPx <= 0f) return@LaunchedEffect
+        val x = dragPosInRoot.x
+        when {
+            x < edgeWidthPx && pagerState.currentPage > 0 -> {
+                delay(520L)
+                if (draggedApp != null && dragPosInRoot.x < edgeWidthPx && pagerState.currentPage > 0) {
+                    pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                    edgeFlipToken++
+                }
+            }
+            x > rootWidthPx - edgeWidthPx -> {
+                delay(520L)
+                if (draggedApp != null && dragPosInRoot.x > rootWidthPx - edgeWidthPx) {
+                    if (pagerState.currentPage < safePages.lastIndex) {
+                        pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                        edgeFlipToken++
+                    } else if (safePages.size < 8) {
+                        val nextPages = safePages + listOf(emptyList())
+                        onUpdateConfig(config.copy(pages = nextPages))
+                        delay(80L)
+                        pagerState.animateScrollToPage(nextPages.lastIndex)
+                        edgeFlipToken++
+                    }
+                }
+            }
+        }
     }
 
     // Keep pager inside bounds if a page was deleted
@@ -162,6 +178,58 @@ fun LauncherScreen(
         config.dockApps.mapNotNull { appByPkg[it] }
     }
 
+    fun finishDrag() {
+        val app = draggedApp ?: return
+        val pkg = app.packageName
+        val moved = dragMoved
+        val droppedInDock = dockBounds.contains(dragPosInRoot)
+        val droppedFolder = folderBounds.entries.firstOrNull { (_, r) -> r.contains(dragPosInRoot) }?.key
+        val droppedOnApp = appBounds.entries.firstOrNull { (other, r) -> other != pkg && r.contains(dragPosInRoot) }?.key
+        val curPage = pagerState.currentPage.coerceIn(0, safePages.lastIndex)
+
+        draggedApp = null
+        dragMoved = false
+
+        if (!moved) {
+            // Short long-press without moving -> standard context edit sheet!
+            editingApp = app
+            return
+        }
+
+        val nextPages = safePages.map { it.toMutableList() }.toMutableList()
+        // Drop into Dock
+        if (droppedInDock) {
+            val cleanedPages = nextPages.map { list -> list.filterNot { it == pkg } }
+            val nextDock = config.dockApps.toMutableList()
+            if (pkg !in nextDock) nextDock.add(pkg)
+            onUpdateConfig(config.copy(pages = cleanedPages, dockApps = nextDock))
+            return
+        }
+
+        // Drop into Folder
+        if (droppedFolder != null) {
+            val cleanedPages = nextPages.map { list -> list.filterNot { it == pkg } }
+            val nextDock = config.dockApps.filterNot { it == pkg }
+            val nextFolders = config.folders.map { f ->
+                if (f.id == droppedFolder) f.copy(apps = (f.apps + pkg).distinct()) else f
+            }
+            onUpdateConfig(config.copy(pages = cleanedPages, dockApps = nextDock, folders = nextFolders))
+            return
+        }
+
+        // Drop onto Home Page (reorder to target slot or append to current page)
+        for (p in nextPages) p.remove(pkg)
+        val nextDock = config.dockApps.filterNot { it == pkg }
+        val targetList = nextPages[curPage]
+        if (droppedOnApp != null) {
+            val insertIdx = targetList.indexOf(droppedOnApp)
+            if (insertIdx >= 0) targetList.add(insertIdx, pkg) else targetList.add(pkg)
+        } else {
+            targetList.add(pkg)
+        }
+        onUpdateConfig(config.copy(pages = nextPages, dockApps = nextDock))
+    }
+
     // Live clock
     var nowText by remember { mutableStateOf("") }
     var dateText by remember { mutableStateOf("") }
@@ -180,6 +248,7 @@ fun LauncherScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onGloballyPositioned { rootWidthPx = it.size.width.toFloat() }
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
@@ -190,22 +259,22 @@ fun LauncherScreen(
                 )
             )
             // Long-press ANY empty space on the desktop -> opens Home Menu!
-            .pointerInput(drawerOpen, settingsOpen, homeMenuOpen) {
+            .pointerInput(drawerOpen, settingsOpen, homeMenuOpen, isDragging) {
                 detectTapGestures(
                     onLongPress = {
-                        if (!drawerOpen && !settingsOpen) {
+                        if (!drawerOpen && !settingsOpen && !isDragging) {
                             homeMenuOpen = true
                         }
                     }
                 )
             }
-            .pointerInput(drawerOpen, settingsOpen, homeMenuOpen) {
+            .pointerInput(drawerOpen, settingsOpen, homeMenuOpen, isDragging) {
                 var totalDrag = 0f
                 detectVerticalDragGestures(
                     onDragStart = { totalDrag = 0f },
                     onVerticalDrag = { _, dragAmount -> totalDrag += dragAmount },
                     onDragEnd = {
-                        if (!drawerOpen && !settingsOpen && !homeMenuOpen) {
+                        if (!drawerOpen && !settingsOpen && !homeMenuOpen && !isDragging) {
                             if (totalDrag < -75f) onSetDrawerOpen(true)
                             else if (totalDrag > 95f) onExpandNotifications()
                         }
@@ -221,126 +290,68 @@ fun LauncherScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top bar: selection action bar OR minimal clock + quick actions
-            if (selectionMode) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        IconButton(onClick = { selectedPkgs = emptySet() }, modifier = Modifier.size(34.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = if (ru) "Отмена" else "Cancel", modifier = Modifier.size(18.dp))
-                        }
-                        Text(
-                            text = if (ru) "Выбрано: ${selectedPkgs.size}" else "Selected: ${selectedPkgs.size}",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (selectedPkgs.size == 1) {
-                            val onlyApp = appByPkg[selectedPkgs.first()]
-                            if (onlyApp != null) {
-                                IconButton(
-                                    onClick = {
-                                        selectedPkgs = emptySet()
-                                        editingApp = onlyApp
-                                    },
-                                    modifier = Modifier.size(34.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = if (ru) "Изменить" else "Edit", modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                        IconButton(
-                            onClick = { moveToFolderDialog = true },
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(Icons.Rounded.CreateNewFolder, contentDescription = if (ru) "В папку" else "To folder", modifier = Modifier.size(18.dp))
-                        }
-                        IconButton(
-                            onClick = { moveSelectedToDock() },
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(Icons.Rounded.Dock, contentDescription = if (ru) "В док" else "To dock", modifier = Modifier.size(18.dp))
-                        }
-                        IconButton(
-                            onClick = { removeSelectedFromHome() },
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = if (ru) "Убрать" else "Remove", modifier = Modifier.size(18.dp))
-                        }
-                    }
+            // Top bar: minimal clock + quick actions
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column {
+                    Text(
+                        text = nowText,
+                        color = Color.White,
+                        fontSize = 44.sp,
+                        fontWeight = FontWeight.Light,
+                        style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.65f), Offset(0f, 2f), 8f)),
+                    )
+                    Text(
+                        text = dateText,
+                        color = Color.White.copy(alpha = 0.90f),
+                        fontSize = 14.sp,
+                        style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.65f), Offset(0f, 1f), 6f)),
+                    )
                 }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Column {
-                        Text(
-                            text = nowText,
-                            color = Color.White,
-                            fontSize = 44.sp,
-                            fontWeight = FontWeight.Light,
-                            style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.65f), Offset(0f, 2f), 8f)),
-                        )
-                        Text(
-                            text = dateText,
-                            color = Color.White.copy(alpha = 0.90f),
-                            fontSize = 14.sp,
-                            style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.65f), Offset(0f, 1f), 6f)),
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconButton(
+                        onClick = { onSetDrawerOpen(true) },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.30f)),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Search,
+                            contentDescription = if (ru) "Поиск" else "Search",
+                            tint = Color.White,
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        IconButton(
-                            onClick = { onSetDrawerOpen(true) },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.30f)),
-                        ) {
-                            Icon(
-                                Icons.Rounded.Search,
-                                contentDescription = if (ru) "Поиск" else "Search",
-                                tint = Color.White,
-                            )
-                        }
-                        IconButton(
-                            onClick = { homeMenuOpen = true },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.30f)),
-                        ) {
-                            Icon(
-                                Icons.Rounded.DashboardCustomize,
-                                contentDescription = if (ru) "Меню стола" else "Desktop menu",
-                                tint = Color.White,
-                            )
-                        }
-                        IconButton(
-                            onClick = { onSetSettingsOpen(true) },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.30f)),
-                        ) {
-                            Icon(
-                                Icons.Rounded.Settings,
-                                contentDescription = if (ru) "Настройки" else "Settings",
-                                tint = Color.White,
-                            )
-                        }
+                    IconButton(
+                        onClick = { homeMenuOpen = true },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.30f)),
+                    ) {
+                        Icon(
+                            Icons.Rounded.DashboardCustomize,
+                            contentDescription = if (ru) "Меню стола" else "Desktop menu",
+                            tint = Color.White,
+                        )
+                    }
+                    IconButton(
+                        onClick = { onSetSettingsOpen(true) },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.30f)),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Settings,
+                            contentDescription = if (ru) "Настройки" else "Settings",
+                            tint = Color.White,
+                        )
                     }
                 }
             }
@@ -348,6 +359,7 @@ fun LauncherScreen(
             // Multi-page Home Screen (HorizontalPager)
             HorizontalPager(
                 state = pagerState,
+                userScrollEnabled = !isDragging,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -361,8 +373,8 @@ fun LauncherScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTapGestures(onLongPress = { homeMenuOpen = true })
+                        .pointerInput(isDragging) {
+                            detectTapGestures(onLongPress = { if (!isDragging) homeMenuOpen = true })
                         },
                 ) {
                     LazyVerticalGrid(
@@ -389,17 +401,10 @@ fun LauncherScreen(
                             ) {
                                 Box(modifier = Modifier.fillMaxSize()) {
                                     if (view != null) {
-                                        AndroidView(
-                                            factory = { view },
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
+                                        AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
                                     } else {
                                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                            Text(
-                                                placed.label,
-                                                color = Color.White.copy(alpha = 0.8f),
-                                                fontSize = 12.sp,
-                                            )
+                                            Text(placed.label, color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
                                         }
                                     }
                                     IconButton(
@@ -423,53 +428,87 @@ fun LauncherScreen(
                         }
 
                         // Folders placed on this page
-                        items(
-                            items = pageFolders,
-                            key = { "fld_${it.id}" },
-                        ) { folder ->
+                        items(items = pageFolders, key = { "fld_${it.id}" }) { folder ->
                             val previewIcons = folder.apps.take(4).mapNotNull { pkg ->
                                 appByPkg[pkg]?.let { iconLoader(it) }
                             }
-                            FolderTile(
-                                folder = folder,
-                                previewIcons = previewIcons,
-                                showLabel = config.showLabelsHome,
-                                onClick = { openFolder = folder },
-                                onLongClick = { editingFolder = folder },
-                            )
+                            val highlighted = hoverFolderId == folder.id
+                            Box(
+                                modifier = Modifier.onGloballyPositioned {
+                                    if (pageIndex == pagerState.currentPage) {
+                                        folderBounds[folder.id] = it.boundsInRoot()
+                                    }
+                                }
+                            ) {
+                                FolderTile(
+                                    folder = folder,
+                                    previewIcons = previewIcons,
+                                    showLabel = config.showLabelsHome,
+                                    highlighted = highlighted,
+                                    onClick = { openFolder = folder },
+                                    onLongClick = { editingFolder = folder },
+                                )
+                            }
                         }
 
-                        // Apps placed on this page
-                        items(
-                            items = pageApps,
-                            key = { "app_${pageIndex}_${it.packageName}" },
-                        ) { app ->
-                            val isSelected = app.packageName in selectedPkgs
-                            AppTile(
-                                app = app,
-                                icon = iconLoader(app),
-                                iconSize = 54.dp,
-                                mask = config.mask,
-                                showLabel = config.showLabelsHome,
-                                labelColor = Color.White,
-                                selected = isSelected,
-                                onClick = {
-                                    if (selectionMode) toggleSelection(app.packageName)
-                                    else onLaunchApp(app)
-                                },
-                                onLongClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    toggleSelection(app.packageName)
-                                },
-                            )
+                        // Draggable Apps placed on this page
+                        items(items = pageApps, key = { "app_${pageIndex}_${it.packageName}" }) { app ->
+                            val beingDragged = draggedApp?.packageName == app.packageName
+                            val isDropTarget = hoverAppPkg == app.packageName
+                            var tileOrigin by remember { mutableStateOf(Offset.Zero) }
+
+                            Box(
+                                modifier = Modifier
+                                    .onGloballyPositioned {
+                                        tileOrigin = it.positionInRoot()
+                                        if (pageIndex == pagerState.currentPage) {
+                                            appBounds[app.packageName] = it.boundsInRoot()
+                                        }
+                                    }
+                                    .graphicsLayer { alpha = if (beingDragged) 0.22f else 1f }
+                                    .pointerInput(app.packageName, pageIndex) {
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = { localOffset ->
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                val startRoot = tileOrigin + localOffset
+                                                draggedApp = app
+                                                dragFromDock = false
+                                                dragStartInRoot = startRoot
+                                                dragPosInRoot = startRoot
+                                                dragMoved = false
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragPosInRoot += dragAmount
+                                                if (!dragMoved && (dragPosInRoot - dragStartInRoot).getDistance() > 28f) {
+                                                    dragMoved = true
+                                                }
+                                            },
+                                            onDragEnd = { finishDrag() },
+                                            onDragCancel = {
+                                                draggedApp = null
+                                                dragMoved = false
+                                            },
+                                        )
+                                    }
+                            ) {
+                                AppTile(
+                                    app = app,
+                                    icon = iconLoader(app),
+                                    iconSize = 54.dp,
+                                    mask = config.mask,
+                                    showLabel = config.showLabelsHome,
+                                    labelColor = Color.White,
+                                    highlighted = isDropTarget,
+                                    onClick = { if (!isDragging) onLaunchApp(app) },
+                                    onLongClick = {},
+                                )
+                            }
                         }
                     }
 
                     if (pageWidgets.isEmpty() && pageFolders.isEmpty() && pageApps.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center,
-                        ) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
                                 text = if (ru) {
                                     "Удерживайте пустое место для меню стола"
@@ -485,52 +524,7 @@ fun LauncherScreen(
                 }
             }
 
-            // Floating Move bar when icons are selected (drop onto current page OR new page!)
-            AnimatedVisibility(visible = selectionMode) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(
-                            onClick = { moveSelectedToPage(pagerState.currentPage, createNewPage = false) },
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimary),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.Rounded.MoveToInbox, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                if (ru) "На экран ${pagerState.currentPage + 1} (${selectedPkgs.size})" else "Move to p.${pagerState.currentPage + 1} (${selectedPkgs.size})",
-                                maxLines = 1,
-                                softWrap = false,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        TextButton(
-                            onClick = { moveSelectedToPage(0, createNewPage = true) },
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimary),
-                        ) {
-                            Icon(Icons.Rounded.AddToPhotos, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                if (ru) "+ Экран" else "+ Page",
-                                maxLines = 1,
-                                softWrap = false,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Page indicator dots (when > 1 page) + drawer handle pill
+            // Page indicator dots + drawer handle pill
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -561,7 +555,11 @@ fun LauncherScreen(
             }
 
             // Signature ADAPTIVE DOCK (1 row auto-scale OR compact 2 rows!)
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { dockBounds = it.boundsInRoot() }
+            ) {
                 val metrics = AdaptiveDockLayout.compute(
                     itemCount = dockList.size,
                     availableWidthDp = maxWidth.value,
@@ -573,24 +571,27 @@ fun LauncherScreen(
 
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = Color.Black.copy(alpha = 0.40f),
+                    color = if (hoverDock) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                    } else {
+                        Color.Black.copy(alpha = 0.40f)
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 66.dp, max = metrics.dockHeightDp.dp + 8.dp),
+                        .heightIn(min = 66.dp, max = metrics.dockHeightDp.dp + 8.dp)
+                        .border(
+                            width = if (hoverDock) 2.dp else 0.dp,
+                            color = if (hoverDock) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            shape = RoundedCornerShape(24.dp),
+                        ),
                 ) {
                     if (dockList.isEmpty()) {
                         Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 18.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = if (ru) {
-                                    "Удерживайте приложение, чтобы добавить в док"
-                                } else {
-                                    "Long-press any app to pin it to the dock"
-                                },
+                                text = if (ru) "Перетащите иконку сюда" else "Drag any icon here",
                                 color = Color.White.copy(alpha = 0.78f),
                                 fontSize = 12.sp,
                                 maxLines = 1,
@@ -615,30 +616,124 @@ fun LauncherScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     rowApps.forEach { app ->
-                                        val isSelected = app.packageName in selectedPkgs
-                                        AppTile(
-                                            app = app,
-                                            icon = iconLoader(app),
-                                            iconSize = metrics.iconSizeDp.dp,
-                                            mask = config.mask,
-                                            showLabel = config.showLabelsDock,
-                                            labelColor = Color.White,
-                                            labelSizeSp = if (metrics.rows == 2) 9.5f else 11f,
-                                            selected = isSelected,
-                                            onClick = {
-                                                if (selectionMode) toggleSelection(app.packageName)
-                                                else onLaunchApp(app)
-                                            },
-                                            onLongClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                toggleSelection(app.packageName)
-                                            },
-                                        )
+                                        val beingDragged = draggedApp?.packageName == app.packageName
+                                        var tileOrigin by remember { mutableStateOf(Offset.Zero) }
+                                        Box(
+                                            modifier = Modifier
+                                                .onGloballyPositioned { tileOrigin = it.positionInRoot() }
+                                                .graphicsLayer { alpha = if (beingDragged) 0.22f else 1f }
+                                                .pointerInput(app.packageName) {
+                                                    detectDragGesturesAfterLongPress(
+                                                        onDragStart = { localOffset ->
+                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            val startRoot = tileOrigin + localOffset
+                                                            draggedApp = app
+                                                            dragFromDock = true
+                                                            dragStartInRoot = startRoot
+                                                            dragPosInRoot = startRoot
+                                                            dragMoved = false
+                                                        },
+                                                        onDrag = { change, dragAmount ->
+                                                            change.consume()
+                                                            dragPosInRoot += dragAmount
+                                                            if (!dragMoved && (dragPosInRoot - dragStartInRoot).getDistance() > 28f) {
+                                                                dragMoved = true
+                                                            }
+                                                        },
+                                                        onDragEnd = { finishDrag() },
+                                                        onDragCancel = {
+                                                            draggedApp = null
+                                                            dragMoved = false
+                                                        },
+                                                    )
+                                                }
+                                        ) {
+                                            AppTile(
+                                                app = app,
+                                                icon = iconLoader(app),
+                                                iconSize = metrics.iconSizeDp.dp,
+                                                mask = config.mask,
+                                                showLabel = config.showLabelsDock,
+                                                labelColor = Color.White,
+                                                labelSizeSp = if (metrics.rows == 2) 9.5f else 11f,
+                                                onClick = { if (!isDragging) onLaunchApp(app) },
+                                                onLongClick = {},
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Subtle left/right edge glow cues while dragging an icon (classic page-flip hint!)
+        if (isDragging && dragMoved) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .width(24.dp)
+                    .fillMaxHeight(0.55f)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = if (dragPosInRoot.x < edgeWidthPx && pagerState.currentPage > 0) 0.55f else 0.14f),
+                                Color.Transparent,
+                            )
+                        )
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(24.dp)
+                    .fillMaxHeight(0.55f)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color.Transparent,
+                                MaterialTheme.colorScheme.primary.copy(alpha = if (dragPosInRoot.x > rootWidthPx - edgeWidthPx) 0.55f else 0.14f),
+                            )
+                        )
+                    )
+            )
+        }
+
+        // Floating dragged ghost icon following the finger!
+        draggedApp?.let { app ->
+            val icon = iconLoader(app)
+            val ghostSizePx = with(density) { 60.dp.toPx() }
+            val shape = when (config.mask) {
+                IconMask.CIRCLE -> CircleShape
+                IconMask.NONE -> RoundedCornerShape(0.dp)
+                else -> RoundedCornerShape(60.dp * config.mask.radiusFraction)
+            }
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        translationX = dragPosInRoot.x - ghostSizePx / 2f
+                        translationY = dragPosInRoot.y - ghostSizePx / 2f
+                        scaleX = 1.12f
+                        scaleY = 1.12f
+                        alpha = 0.92f
+                    }
+                    .size(60.dp)
+                    .shadow(12.dp, shape)
+                    .clip(shape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (icon != null) {
+                    Image(
+                        bitmap = icon,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text(app.displayLabel.take(1).uppercase(), fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -723,69 +818,6 @@ fun LauncherScreen(
             }
         }
 
-        // Move selected icons into existing or brand-new folder
-        if (moveToFolderDialog && selectionMode) {
-            var newFolderName by remember { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { moveToFolderDialog = false },
-                title = { Text(if (ru) "Перенести в папку (${selectedPkgs.size})" else "Move to folder (${selectedPkgs.size})") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (config.folders.isNotEmpty()) {
-                            config.folders.forEach { fld ->
-                                FilledTonalButton(
-                                    onClick = {
-                                        val moving = selectedPkgs
-                                        val nextFolders = config.folders.map {
-                                            if (it.id == fld.id) it.copy(apps = (it.apps + moving).distinct()) else it
-                                        }
-                                        val nextPages = safePages.map { list -> list.filterNot { it in moving } }
-                                        onUpdateConfig(config.copy(folders = nextFolders, pages = nextPages))
-                                        selectedPkgs = emptySet()
-                                        moveToFolderDialog = false
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(fld.name, maxLines = 1, softWrap = false)
-                                }
-                            }
-                        }
-                        OutlinedTextField(
-                            value = newFolderName,
-                            onValueChange = { newFolderName = it },
-                            label = { Text(if (ru) "Или новая папка" else "Or new folder name") },
-                            singleLine = true,
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            val moving = selectedPkgs
-                            val name = newFolderName.trim().ifBlank { if (ru) "Папка" else "Folder" }
-                            val fld = HomeFolder(
-                                id = "fld_${System.currentTimeMillis()}",
-                                name = name,
-                                page = pagerState.currentPage,
-                                apps = moving.toList(),
-                            )
-                            val nextPages = safePages.map { list -> list.filterNot { it in moving } }
-                            onUpdateConfig(config.copy(folders = config.folders + fld, pages = nextPages))
-                            selectedPkgs = emptySet()
-                            moveToFolderDialog = false
-                        }
-                    ) {
-                        Text(if (ru) "Создать папку" else "Create folder", maxLines = 1, softWrap = false)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { moveToFolderDialog = false }) {
-                        Text(if (ru) "Отмена" else "Cancel", maxLines = 1, softWrap = false)
-                    }
-                },
-            )
-        }
-
         // Open Folder overlay
         openFolder?.let { fld ->
             val liveFolder = config.folders.firstOrNull { it.id == fld.id } ?: fld
@@ -797,9 +829,9 @@ fun LauncherScreen(
                     if (folderApps.isEmpty()) {
                         Text(
                             if (ru) {
-                                "Папка пуста. Удерживайте любое приложение → «В папку»."
+                                "Перетащите иконку на папку, чтобы добавить её сюда."
                             } else {
-                                "Folder is empty. Long-press any app → \"Add to folder\"."
+                                "Drag any icon onto this folder to add it here."
                             },
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -893,9 +925,7 @@ fun LauncherScreen(
                 onAddPage = {
                     val nextPages = safePages + listOf(emptyList())
                     onUpdateConfig(config.copy(pages = nextPages))
-                    scope.launch {
-                        pagerState.animateScrollToPage(nextPages.size - 1)
-                    }
+                    scope.launch { pagerState.animateScrollToPage(nextPages.size - 1) }
                 },
                 onRemoveCurrentPage = {
                     val idx = pagerState.currentPage
@@ -907,13 +937,7 @@ fun LauncherScreen(
                         val nextWidgets = config.widgets
                             .filterNot { it.page == idx }
                             .map { if (it.page > idx) it.copy(page = it.page - 1) else it }
-                        onUpdateConfig(
-                            config.copy(
-                                pages = nextPages,
-                                folders = nextFolders,
-                                widgets = nextWidgets,
-                            )
-                        )
+                        onUpdateConfig(config.copy(pages = nextPages, folders = nextFolders, widgets = nextWidgets))
                     }
                 },
                 onCreateFolder = { name ->
@@ -941,7 +965,7 @@ fun LauncherScreen(
             )
         }
 
-        // Long-press app customization sheet
+        // Standard app customization sheet (custom icon, label, dock, folder, hide, app info)
         editingApp?.let { target ->
             val currentApp = appByPkg[target.packageName] ?: target
             val curPageIdx = pagerState.currentPage.coerceIn(0, safePages.size - 1)
@@ -991,21 +1015,15 @@ fun LauncherScreen(
                 onToggleHome = {
                     val mutablePages = safePages.map { it.toMutableList() }.toMutableList()
                     val list = mutablePages[curPageIdx]
-                    if (currentApp.packageName in list) {
-                        list.remove(currentApp.packageName)
-                    } else {
-                        list.add(currentApp.packageName)
-                    }
+                    if (currentApp.packageName in list) list.remove(currentApp.packageName)
+                    else list.add(currentApp.packageName)
                     onUpdateConfig(config.copy(pages = mutablePages))
                 },
                 onToggleFolder = { folderId ->
                     val nextFolders = config.folders.map { f ->
                         if (f.id == folderId) {
-                            val nextApps = if (currentApp.packageName in f.apps) {
-                                f.apps - currentApp.packageName
-                            } else {
-                                f.apps + currentApp.packageName
-                            }
+                            val nextApps = if (currentApp.packageName in f.apps) f.apps - currentApp.packageName
+                            else f.apps + currentApp.packageName
                             f.copy(apps = nextApps)
                         } else f
                     }
@@ -1054,6 +1072,7 @@ private fun FolderTile(
     folder: HomeFolder,
     previewIcons: List<ImageBitmap>,
     showLabel: Boolean,
+    highlighted: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -1061,12 +1080,17 @@ private fun FolderTile(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
+            .border(
+                width = if (highlighted) 2.dp else 0.dp,
+                color = if (highlighted) MaterialTheme.colorScheme.primary else Color.Transparent,
+                shape = RoundedCornerShape(12.dp),
+            )
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(2.dp),
     ) {
         Surface(
             shape = RoundedCornerShape(15.dp),
-            color = Color.White.copy(alpha = 0.20f),
+            color = Color.White.copy(alpha = if (highlighted) 0.36f else 0.20f),
             modifier = Modifier.size(54.dp),
         ) {
             Box(modifier = Modifier.padding(6.dp)) {
@@ -1078,10 +1102,7 @@ private fun FolderTile(
                         modifier = Modifier.align(Alignment.Center).size(26.dp),
                     )
                 } else {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxSize()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
                             previewIcons.getOrNull(0)?.let {
                                 Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)))
@@ -1126,7 +1147,7 @@ private fun AppTile(
     showLabel: Boolean,
     labelColor: Color,
     labelSizeSp: Float = 11.5f,
-    selected: Boolean = false,
+    highlighted: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -1140,55 +1161,35 @@ private fun AppTile(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else Color.Transparent)
             .border(
-                width = if (selected) 2.dp else 0.dp,
-                color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                width = if (highlighted) 2.dp else 0.dp,
+                color = if (highlighted) MaterialTheme.colorScheme.primary else Color.Transparent,
                 shape = RoundedCornerShape(12.dp),
             )
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 2.dp, vertical = 2.dp),
     ) {
-        Box {
-            if (icon != null) {
-                Image(
-                    bitmap = icon,
-                    contentDescription = app.displayLabel,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(iconSize).clip(shape),
+        if (icon != null) {
+            Image(
+                bitmap = icon,
+                contentDescription = app.displayLabel,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(iconSize).clip(shape),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(iconSize)
+                    .clip(shape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = app.displayLabel.take(1).uppercase(),
+                    color = labelColor,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = (iconSize.value * 0.4f).sp,
                 )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(iconSize)
-                        .clip(shape)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = app.displayLabel.take(1).uppercase(),
-                        color = labelColor,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = (iconSize.value * 0.4f).sp,
-                    )
-                }
-            }
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(18.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(12.dp),
-                    )
-                }
             }
         }
         if (showLabel) {
