@@ -32,12 +32,14 @@ import com.dimsotis.forgedesk.data.*
 @Composable
 fun SettingsSheet(
     config: LauncherConfig,
+    badgePermissionGranted: Boolean,
     updateInfo: UpdateInfo?,
     updateChecking: Boolean,
     downloadProgress: Float?,
     updateStatus: String?,
     onUpdateConfig: (LauncherConfig) -> Unit,
     onSetDefaultLauncher: () -> Unit,
+    onOpenNotificationAccess: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: () -> Unit,
     onDismiss: () -> Unit,
@@ -206,6 +208,59 @@ fun SettingsSheet(
                         checked = config.showLabelsHome,
                         onCheckedChange = { onUpdateConfig(config.copy(showLabelsHome = it)) },
                     )
+                }
+            }
+
+            // Notification badges card (works even on custom gallery icons!)
+            SettingsCard(title = if (ru) "Уведомления на иконках" else "Notification badges") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(if (ru) "Показывать индикаторы" else "Show notification badges")
+                    Switch(
+                        checked = config.showBadges,
+                        onCheckedChange = { onUpdateConfig(config.copy(showBadges = it)) },
+                    )
+                }
+                if (config.showBadges) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(if (ru) "Показывать число (иначе точка)" else "Show unread count (vs dot)")
+                        Switch(
+                            checked = config.showBadgeCounts,
+                            onCheckedChange = { onUpdateConfig(config.copy(showBadgeCounts = it)) },
+                        )
+                    }
+                    Text(
+                        text = if (badgePermissionGranted) {
+                            if (ru) "Доступ к уведомлениям включён — индикаторы работают и на своих иконках из галереи."
+                            else "Notification access enabled — badges work even on custom gallery icons."
+                        } else {
+                            if (ru) "Чтобы показывать точки/счётчики на авторских иконках, разрешите доступ к уведомлениям."
+                            else "Grant notification access to display dots/counts on custom icons."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (badgePermissionGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!badgePermissionGranted) {
+                        OutlinedButton(
+                            onClick = onOpenNotificationAccess,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (ru) "Включить доступ к уведомлениям" else "Enable notification access",
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
                 }
             }
 

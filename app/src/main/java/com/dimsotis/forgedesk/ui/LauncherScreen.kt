@@ -64,6 +64,8 @@ import java.util.*
 fun LauncherScreen(
     config: LauncherConfig,
     allApps: List<InstalledApp>,
+    badgeCounts: Map<String, Int>,
+    badgePermissionGranted: Boolean,
     iconLoader: (InstalledApp) -> ImageBitmap?,
     widgetViewBuilder: (PlacedWidget) -> AppWidgetHostView?,
     drawerOpen: Boolean,
@@ -76,6 +78,7 @@ fun LauncherScreen(
     onPickIconForApp: (String) -> Unit,
     onOpenAppInfo: (String) -> Unit,
     onOpenWallpaperPicker: () -> Unit,
+    onOpenNotificationAccess: () -> Unit,
     onRequestAddWidget: (Int) -> Unit,
     onRemoveWidget: (PlacedWidget) -> Unit,
     updateInfo: UpdateInfo?,
@@ -433,6 +436,9 @@ fun LauncherScreen(
                                 appByPkg[pkg]?.let { iconLoader(it) }
                             }
                             val highlighted = hoverFolderId == folder.id
+                            val folderUnread = if (config.showBadges) {
+                                folder.apps.sumOf { badgeCounts[it] ?: 0 }
+                            } else 0
                             Box(
                                 modifier = Modifier.onGloballyPositioned {
                                     if (pageIndex == pagerState.currentPage) {
@@ -445,6 +451,8 @@ fun LauncherScreen(
                                     previewIcons = previewIcons,
                                     showLabel = config.showLabelsHome,
                                     highlighted = highlighted,
+                                    badgeCount = folderUnread,
+                                    showBadgeCounts = config.showBadgeCounts,
                                     onClick = { openFolder = folder },
                                     onLongClick = { editingFolder = folder },
                                 )
@@ -480,14 +488,18 @@ fun LauncherScreen(
                                             onDrag = { change, dragAmount ->
                                                 change.consume()
                                                 dragPosInRoot += dragAmount
-                                                if (!dragMoved && (dragPosInRoot - dragStartInRoot).getDistance() > 28f) {
+                                                if (!dragMoved && (dragPosInRoot - dragStartInRoot).getDistance() > 20f) {
                                                     dragMoved = true
                                                 }
                                             },
                                             onDragEnd = { finishDrag() },
                                             onDragCancel = {
-                                                draggedApp = null
-                                                dragMoved = false
+                                                // Treat cancel after moving as drop (prevents HyperOS snap-back!)
+                                                if (dragMoved) finishDrag()
+                                                else {
+                                                    draggedApp = null
+                                                    dragMoved = false
+                                                }
                                             },
                                         )
                                     }
@@ -500,6 +512,9 @@ fun LauncherScreen(
                                     showLabel = config.showLabelsHome,
                                     labelColor = Color.White,
                                     highlighted = isDropTarget,
+                                    badgeCount = if (config.showBadges) (badgeCounts[app.packageName] ?: 0) else 0,
+                                    showBadgeCounts = config.showBadgeCounts,
+                                    handleLongClickInternally = false,
                                     onClick = { if (!isDragging) onLaunchApp(app) },
                                     onLongClick = {},
                                 )
@@ -636,14 +651,17 @@ fun LauncherScreen(
                                                         onDrag = { change, dragAmount ->
                                                             change.consume()
                                                             dragPosInRoot += dragAmount
-                                                            if (!dragMoved && (dragPosInRoot - dragStartInRoot).getDistance() > 28f) {
+                                                            if (!dragMoved && (dragPosInRoot - dragStartInRoot).getDistance() > 20f) {
                                                                 dragMoved = true
                                                             }
                                                         },
                                                         onDragEnd = { finishDrag() },
                                                         onDragCancel = {
-                                                            draggedApp = null
-                                                            dragMoved = false
+                                                            if (dragMoved) finishDrag()
+                                                            else {
+                                                                draggedApp = null
+                                                                dragMoved = false
+                                                            }
                                                         },
                                                     )
                                                 }
@@ -656,6 +674,9 @@ fun LauncherScreen(
                                                 showLabel = config.showLabelsDock,
                                                 labelColor = Color.White,
                                                 labelSizeSp = if (metrics.rows == 2) 9.5f else 11f,
+                                                badgeCount = if (config.showBadges) (badgeCounts[app.packageName] ?: 0) else 0,
+                                                showBadgeCounts = config.showBadgeCounts,
+                                                handleLongClickInternally = false,
                                                 onClick = { if (!isDragging) onLaunchApp(app) },
                                                 onLongClick = {},
                                             )
@@ -806,6 +827,8 @@ fun LauncherScreen(
                                 mask = config.mask,
                                 showLabel = true,
                                 labelColor = MaterialTheme.colorScheme.onSurface,
+                                badgeCount = if (config.showBadges) (badgeCounts[app.packageName] ?: 0) else 0,
+                                showBadgeCounts = config.showBadgeCounts,
                                 onClick = {
                                     onSetDrawerOpen(false)
                                     onLaunchApp(app)
@@ -850,6 +873,8 @@ fun LauncherScreen(
                                     mask = config.mask,
                                     showLabel = true,
                                     labelColor = MaterialTheme.colorScheme.onSurface,
+                                    badgeCount = if (config.showBadges) (badgeCounts[app.packageName] ?: 0) else 0,
+                                    showBadgeCounts = config.showBadgeCounts,
                                     onClick = {
                                         openFolder = null
                                         onLaunchApp(app)
@@ -1052,12 +1077,14 @@ fun LauncherScreen(
         if (settingsOpen) {
             SettingsSheet(
                 config = config,
+                badgePermissionGranted = badgePermissionGranted,
                 updateInfo = updateInfo,
                 updateChecking = updateChecking,
                 downloadProgress = downloadProgress,
                 updateStatus = updateStatus,
                 onUpdateConfig = onUpdateConfig,
                 onSetDefaultLauncher = onSetDefaultLauncher,
+                onOpenNotificationAccess = onOpenNotificationAccess,
                 onCheckUpdates = onCheckUpdates,
                 onInstallUpdate = onInstallUpdate,
                 onDismiss = { onSetSettingsOpen(false) },
@@ -1073,6 +1100,8 @@ private fun FolderTile(
     previewIcons: List<ImageBitmap>,
     showLabel: Boolean,
     highlighted: Boolean = false,
+    badgeCount: Int = 0,
+    showBadgeCounts: Boolean = true,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -1088,39 +1117,48 @@ private fun FolderTile(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(2.dp),
     ) {
-        Surface(
-            shape = RoundedCornerShape(15.dp),
-            color = Color.White.copy(alpha = if (highlighted) 0.36f else 0.20f),
-            modifier = Modifier.size(54.dp),
-        ) {
-            Box(modifier = Modifier.padding(6.dp)) {
-                if (previewIcons.isEmpty()) {
-                    Icon(
-                        Icons.Rounded.Folder,
-                        contentDescription = folder.name,
-                        tint = Color.White,
-                        modifier = Modifier.align(Alignment.Center).size(26.dp),
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxSize()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
-                            previewIcons.getOrNull(0)?.let {
-                                Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)))
+        Box {
+            Surface(
+                shape = RoundedCornerShape(15.dp),
+                color = Color.White.copy(alpha = if (highlighted) 0.36f else 0.20f),
+                modifier = Modifier.size(54.dp),
+            ) {
+                Box(modifier = Modifier.padding(6.dp)) {
+                    if (previewIcons.isEmpty()) {
+                        Icon(
+                            Icons.Rounded.Folder,
+                            contentDescription = folder.name,
+                            tint = Color.White,
+                            modifier = Modifier.align(Alignment.Center).size(26.dp),
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxSize()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
+                                previewIcons.getOrNull(0)?.let {
+                                    Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)))
+                                }
+                                previewIcons.getOrNull(1)?.let {
+                                    Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)))
+                                }
                             }
-                            previewIcons.getOrNull(1)?.let {
-                                Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)))
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
-                            previewIcons.getOrNull(2)?.let {
-                                Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)))
-                            }
-                            previewIcons.getOrNull(3)?.let {
-                                Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)))
+                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
+                                previewIcons.getOrNull(2)?.let {
+                                    Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)))
+                                }
+                                previewIcons.getOrNull(3)?.let {
+                                    Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)))
+                                }
                             }
                         }
                     }
                 }
+            }
+            if (badgeCount > 0) {
+                NotificationBadge(
+                    count = badgeCount,
+                    showCount = showBadgeCounts,
+                    modifier = Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp),
+                )
             }
         }
         if (showLabel) {
@@ -1148,6 +1186,9 @@ private fun AppTile(
     labelColor: Color,
     labelSizeSp: Float = 11.5f,
     highlighted: Boolean = false,
+    badgeCount: Int = 0,
+    showBadgeCounts: Boolean = true,
+    handleLongClickInternally: Boolean = true,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -1155,6 +1196,14 @@ private fun AppTile(
         IconMask.CIRCLE -> CircleShape
         IconMask.NONE -> RoundedCornerShape(0.dp)
         else -> RoundedCornerShape(iconSize * mask.radiusFraction)
+    }
+
+    val clickMod = if (handleLongClickInternally) {
+        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    } else {
+        Modifier.pointerInput(app.packageName) {
+            detectTapGestures(onTap = { onClick() })
+        }
     }
 
     Column(
@@ -1166,29 +1215,38 @@ private fun AppTile(
                 color = if (highlighted) MaterialTheme.colorScheme.primary else Color.Transparent,
                 shape = RoundedCornerShape(12.dp),
             )
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .then(clickMod)
             .padding(horizontal = 2.dp, vertical = 2.dp),
     ) {
-        if (icon != null) {
-            Image(
-                bitmap = icon,
-                contentDescription = app.displayLabel,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(iconSize).clip(shape),
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(iconSize)
-                    .clip(shape)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = app.displayLabel.take(1).uppercase(),
-                    color = labelColor,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = (iconSize.value * 0.4f).sp,
+        Box {
+            if (icon != null) {
+                Image(
+                    bitmap = icon,
+                    contentDescription = app.displayLabel,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(iconSize).clip(shape),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(iconSize)
+                        .clip(shape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = app.displayLabel.take(1).uppercase(),
+                        color = labelColor,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = (iconSize.value * 0.4f).sp,
+                    )
+                }
+            }
+            if (badgeCount > 0) {
+                NotificationBadge(
+                    count = badgeCount,
+                    showCount = showBadgeCounts,
+                    modifier = Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp),
                 )
             }
         }
@@ -1208,6 +1266,44 @@ private fun AppTile(
                 },
             )
         }
+    }
+}
+
+@Composable
+private fun NotificationBadge(
+    count: Int,
+    showCount: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (showCount) {
+        val label = if (count > 99) "99+" else count.toString()
+        Box(
+            modifier = modifier
+                .heightIn(min = 17.dp)
+                .widthIn(min = 17.dp)
+                .clip(RoundedCornerShape(99.dp))
+                .background(Color(0xFFEF4444))
+                .border(1.5.dp, Color.White, RoundedCornerShape(99.dp))
+                .padding(horizontal = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                color = Color.White,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    } else {
+        Box(
+            modifier = modifier
+                .size(11.dp)
+                .clip(CircleShape)
+                .background(Color(0xFFEF4444))
+                .border(1.5.dp, Color.White, CircleShape)
+        )
     }
 }
 

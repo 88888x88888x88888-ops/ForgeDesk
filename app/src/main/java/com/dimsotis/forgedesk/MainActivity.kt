@@ -48,6 +48,10 @@ class MainActivity : ComponentActivity() {
             var config by remember { mutableStateOf(store.load()) }
             // Instant cold-start render from cache before refreshing PackageManager
             var allApps by remember { mutableStateOf(store.loadCachedApps(config.overrides)) }
+            val badgeCounts by NotificationBadgeService.counts.collectAsState()
+            var badgePermissionGranted by remember {
+                mutableStateOf(NotificationBadgeService.isEnabled(applicationContext))
+            }
             var drawerOpen by remember { mutableStateOf(false) }
             var settingsOpen by remember { mutableStateOf(false) }
             var pendingIconPkg by remember { mutableStateOf<String?>(null) }
@@ -165,10 +169,23 @@ class MainActivity : ComponentActivity() {
                 onDispose { cb.remove() }
             }
 
+            // Refresh notification-listener permission when returning from Settings
+            DisposableEffect(this@MainActivity) {
+                val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                        badgePermissionGranted = NotificationBadgeService.isEnabled(applicationContext)
+                    }
+                }
+                lifecycle.addObserver(observer)
+                onDispose { lifecycle.removeObserver(observer) }
+            }
+
             ForgeDeskTheme(mode = config.themeMode, accent = config.accent) {
                 LauncherScreen(
                     config = config,
                     allApps = allApps,
+                    badgeCounts = badgeCounts,
+                    badgePermissionGranted = badgePermissionGranted,
                     iconLoader = { app -> repo.getAppIcon(app.packageName, app.customIconPath) },
                     widgetViewBuilder = { placed ->
                         val info = appWidgetManager.getAppWidgetInfo(placed.appWidgetId) ?: return@LauncherScreen null
@@ -189,6 +206,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onOpenAppInfo = { repo.openAppInfo(it) },
                     onOpenWallpaperPicker = { repo.openWallpaperPicker() },
+                    onOpenNotificationAccess = { NotificationBadgeService.openSettings(applicationContext) },
                     onRequestAddWidget = { page ->
                         pendingWidgetPage = page
                         val id = appWidgetHost.allocateAppWidgetId()

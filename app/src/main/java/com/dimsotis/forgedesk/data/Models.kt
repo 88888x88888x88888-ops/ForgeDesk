@@ -60,6 +60,8 @@ data class LauncherConfig(
     val gridRows: Int = 5,
     val showLabelsHome: Boolean = true,
     val showLabelsDock: Boolean = false,
+    val showBadges: Boolean = true,
+    val showBadgeCounts: Boolean = true,
     val dockMode: DockMode = DockMode.AUTO,
     val dockAutoWrapThreshold: Int = 6,
     val dockApps: List<String> = emptyList(),

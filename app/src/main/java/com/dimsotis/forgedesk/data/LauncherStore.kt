@@ -81,6 +81,8 @@ class LauncherStore(context: Context) {
                 gridRows = obj.optInt("gridRows", 5).coerceIn(4, 7),
                 showLabelsHome = obj.optBoolean("showLabelsHome", true),
                 showLabelsDock = obj.optBoolean("showLabelsDock", false),
+                showBadges = obj.optBoolean("showBadges", true),
+                showBadgeCounts = obj.optBoolean("showBadgeCounts", true),
                 dockMode = enumOrDefault(obj.optString("dockMode"), DockMode.AUTO),
                 dockAutoWrapThreshold = obj.optInt("dockAutoWrapThreshold", 6).coerceIn(4, 10),
                 dockApps = jsonArrayToList(dockArr),
@@ -106,6 +108,8 @@ class LauncherStore(context: Context) {
         obj.put("gridRows", config.gridRows)
         obj.put("showLabelsHome", config.showLabelsHome)
         obj.put("showLabelsDock", config.showLabelsDock)
+        obj.put("showBadges", config.showBadges)
+        obj.put("showBadgeCounts", config.showBadgeCounts)
         obj.put("dockMode", config.dockMode.name)
         obj.put("dockAutoWrapThreshold", config.dockAutoWrapThreshold)
         obj.put("dockApps", JSONArray(config.dockApps))
