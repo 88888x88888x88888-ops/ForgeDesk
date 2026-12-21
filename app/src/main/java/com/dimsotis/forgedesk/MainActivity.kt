@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Build
@@ -119,7 +120,10 @@ class MainActivity : ComponentActivity() {
                 persistConfig(config.copy(widgets = config.widgets + placed))
             }
 
-            // Refresh installed apps list in background & update cache
+            // Refresh installed apps list + system widgets in background & update cache
+            val availableWidgets = remember {
+                runCatching { appWidgetManager.installedProviders }.getOrDefault(emptyList())
+            }
             LaunchedEffect(Unit) {
                 val loaded = withContext(Dispatchers.IO) { repo.loadInstalledApps(config.overrides) }
                 allApps = loaded
@@ -174,11 +178,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // System widget picker launcher
-            val widgetPicker = rememberLauncherForActivityResult(
+            // System widget bind launcher (replaces broken ACTION_APPWIDGET_PICK on HyperOS/MIUI)
+            val widgetBind = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.StartActivityForResult()
             ) { res ->
-                val wid = res.data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1) ?: -1
+                val wid = res.data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pendingWidgetId) ?: pendingWidgetId
+                pendingWidgetId = -1
                 if (res.resultCode == RESULT_OK && wid >= 0) {
                     val info = appWidgetManager.getAppWidgetInfo(wid)
                     if (info?.configure != null) {
@@ -192,7 +197,7 @@ class MainActivity : ComponentActivity() {
                         addWidgetToConfig(wid, pendingWidgetPage)
                     }
                 } else if (wid >= 0) {
-                    appWidgetHost.deleteAppWidgetId(wid)
+                    runCatching { appWidgetHost.deleteAppWidgetId(wid) }
                 }
             }
 
@@ -234,6 +239,7 @@ class MainActivity : ComponentActivity() {
                             setAppWidget(placed.appWidgetId, info)
                         }
                     },
+                    availableWidgets = availableWidgets,
                     drawerOpen = drawerOpen,
                     settingsOpen = settingsOpen,
                     onSetDrawerOpen = { drawerOpen = it },
@@ -251,13 +257,31 @@ class MainActivity : ComponentActivity() {
                     onExportBackup = { exportBackup.launch("ForgeDesk-backup.json") },
                     onImportBackup = { importBackup.launch(arrayOf("application/json", "text/plain")) },
                     onSearchWeb = { repo.searchWeb(it) },
-                    onRequestAddWidget = { page ->
+                    onBindSystemWidget = { info, page ->
                         pendingWidgetPage = page
                         val id = appWidgetHost.allocateAppWidgetId()
-                        val pickIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_PICK).apply {
-                            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                        val allowed = runCatching {
+                            appWidgetManager.bindAppWidgetIdIfAllowed(id, info.provider)
+                        }.getOrDefault(false)
+                        if (allowed) {
+                            if (info.configure != null) {
+                                pendingWidgetId = id
+                                val cfgIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
+                                    component = info.configure
+                                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                                }
+                                widgetConfigure.launch(cfgIntent)
+                            } else {
+                                addWidgetToConfig(id, page)
+                            }
+                        } else {
+                            pendingWidgetId = id
+                            val bindIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
+                                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                                putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+                            }
+                            widgetBind.launch(bindIntent)
                         }
-                        widgetPicker.launch(pickIntent)
                     },
                     onRemoveWidget = { placed ->
                         try {

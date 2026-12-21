@@ -1,6 +1,7 @@
 package com.dimsotis.forgedesk.ui
 
 import android.appwidget.AppWidgetHostView
+import android.appwidget.AppWidgetProviderInfo
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -76,6 +77,7 @@ fun LauncherScreen(
     badgePermissionGranted: Boolean,
     iconLoader: (InstalledApp) -> ImageBitmap?,
     widgetViewBuilder: (PlacedWidget) -> AppWidgetHostView?,
+    availableWidgets: List<AppWidgetProviderInfo>,
     drawerOpen: Boolean,
     settingsOpen: Boolean,
     onSetDrawerOpen: (Boolean) -> Unit,
@@ -90,7 +92,7 @@ fun LauncherScreen(
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onSearchWeb: (String) -> Unit,
-    onRequestAddWidget: (Int) -> Unit,
+    onBindSystemWidget: (AppWidgetProviderInfo, Int) -> Unit,
     onRemoveWidget: (PlacedWidget) -> Unit,
     updateInfo: UpdateInfo?,
     updateChecking: Boolean,
@@ -109,6 +111,7 @@ fun LauncherScreen(
     var editingFolder by remember { mutableStateOf<HomeFolder?>(null) }
     var openFolder by remember { mutableStateOf<HomeFolder?>(null) }
     var homeMenuOpen by remember { mutableStateOf(false) }
+    var widgetPickerOpen by remember { mutableStateOf(false) }
     var hiddenAppsOpen by remember { mutableStateOf(false) }
     var hiddenPinPromptOpen by remember { mutableStateOf(false) }
     var multiSelectMode by remember { mutableStateOf(false) }
@@ -180,6 +183,12 @@ fun LauncherScreen(
                 }
             }
         }
+    }
+
+    // Clear stale bounds when switching pages so drag targets stay accurate
+    LaunchedEffect(pagerState.currentPage) {
+        appBounds.clear()
+        folderBounds.clear()
     }
 
     // Keep pager inside bounds if a page was deleted
@@ -352,7 +361,7 @@ fun LauncherScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top bar: minimal clock + quick actions
+            // Top bar: removable clock + quick actions
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -360,20 +369,30 @@ fun LauncherScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top,
             ) {
-                Column {
-                    Text(
-                        text = nowText,
-                        color = Color.White,
-                        fontSize = 44.sp,
-                        fontWeight = FontWeight.Light,
-                        style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.65f), Offset(0f, 2f), 8f)),
-                    )
-                    Text(
-                        text = dateText,
-                        color = Color.White.copy(alpha = 0.90f),
-                        fontSize = 14.sp,
-                        style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.65f), Offset(0f, 1f), 6f)),
-                    )
+                if (config.showTopClock) {
+                    Column(
+                        modifier = Modifier.pointerInput(Unit) {
+                            detectTapGestures(
+                                onLongPress = { homeMenuOpen = true }
+                            )
+                        }
+                    ) {
+                        Text(
+                            text = nowText,
+                            color = Color.White,
+                            fontSize = 44.sp,
+                            fontWeight = FontWeight.Light,
+                            style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.65f), Offset(0f, 2f), 8f)),
+                        )
+                        Text(
+                            text = dateText,
+                            color = Color.White.copy(alpha = 0.90f),
+                            fontSize = 14.sp,
+                            style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.65f), Offset(0f, 1f), 6f)),
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.width(1.dp))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     IconButton(
@@ -583,9 +602,13 @@ fun LauncherScreen(
                                         }
                                     }
                                     .graphicsLayer { alpha = if (beingDragged) 0.22f else 1f }
-                                    .pointerInput(app.packageName, pageIndex) {
+                                    .pointerInput(app.packageName, pageIndex, config.lockLayout) {
                                         detectDragGesturesAfterLongPress(
                                             onDragStart = { localOffset ->
+                                                if (config.lockLayout) {
+                                                    editingApp = app
+                                                    return@detectDragGesturesAfterLongPress
+                                                }
                                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 val startRoot = tileOrigin + localOffset
                                                 draggedApp = app
@@ -1218,7 +1241,7 @@ fun LauncherScreen(
                 hiddenCount = hiddenAppsList.size,
                 onDismiss = { homeMenuOpen = false },
                 onOpenWallpaper = onOpenWallpaperPicker,
-                onAddWidget = { onRequestAddWidget(pagerState.currentPage) },
+                onAddWidget = { widgetPickerOpen = true },
                 onAddNativeWidget = { kind ->
                     val nw = NativeWidgetItem(
                         id = "nw_${System.currentTimeMillis()}",
@@ -1265,6 +1288,15 @@ fun LauncherScreen(
                     else hiddenAppsOpen = true
                 },
                 onOpenSettings = { onSetSettingsOpen(true) },
+            )
+        }
+
+        if (widgetPickerOpen) {
+            SystemWidgetPickerSheet(
+                ru = ru,
+                providers = availableWidgets,
+                onPick = { info -> onBindSystemWidget(info, pagerState.currentPage) },
+                onDismiss = { widgetPickerOpen = false },
             )
         }
 

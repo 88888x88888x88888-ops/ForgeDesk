@@ -96,6 +96,8 @@ data class LauncherConfig(
     val useSubGrid: Boolean = true,
     val showLabelsHome: Boolean = true,
     val showLabelsDock: Boolean = false,
+    val showTopClock: Boolean = true,
+    val lockLayout: Boolean = false,
     val showBadges: Boolean = true,
     val showBadgeCounts: Boolean = true,
     val oneHandedMode: Boolean = false,

@@ -211,6 +211,28 @@ fun SettingsSheet(
                         onCheckedChange = { onUpdateConfig(config.copy(showLabelsHome = it)) },
                     )
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(if (ru) "Встроенные верхние часы" else "Top built-in clock")
+                    Switch(
+                        checked = config.showTopClock,
+                        onCheckedChange = { onUpdateConfig(config.copy(showTopClock = it)) },
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(if (ru) "Блокировка макета" else "Lock home layout")
+                    Switch(
+                        checked = config.lockLayout,
+                        onCheckedChange = { onUpdateConfig(config.copy(lockLayout = it)) },
+                    )
+                }
             }
 
             // Notification badges card (works even on custom gallery icons!)

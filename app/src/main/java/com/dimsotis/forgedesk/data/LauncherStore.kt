@@ -98,6 +98,8 @@ class LauncherStore(context: Context) {
                 gridRows = obj.optInt("gridRows", 5).coerceIn(4, 7),
                 showLabelsHome = obj.optBoolean("showLabelsHome", true),
                 showLabelsDock = obj.optBoolean("showLabelsDock", false),
+                showTopClock = obj.optBoolean("showTopClock", true),
+                lockLayout = obj.optBoolean("lockLayout", false),
                 showBadges = obj.optBoolean("showBadges", true),
                 showBadgeCounts = obj.optBoolean("showBadgeCounts", true),
                 oneHandedMode = obj.optBoolean("oneHandedMode", false),
@@ -134,6 +136,8 @@ class LauncherStore(context: Context) {
         obj.put("gridRows", config.gridRows)
         obj.put("showLabelsHome", config.showLabelsHome)
         obj.put("showLabelsDock", config.showLabelsDock)
+        obj.put("showTopClock", config.showTopClock)
+        obj.put("lockLayout", config.lockLayout)
         obj.put("showBadges", config.showBadges)
         obj.put("showBadgeCounts", config.showBadgeCounts)
         obj.put("oneHandedMode", config.oneHandedMode)

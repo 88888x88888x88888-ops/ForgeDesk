@@ -21,6 +21,8 @@ object BackupManager {
         obj.put("useSubGrid", config.useSubGrid)
         obj.put("showLabelsHome", config.showLabelsHome)
         obj.put("showLabelsDock", config.showLabelsDock)
+        obj.put("showTopClock", config.showTopClock)
+        obj.put("lockLayout", config.lockLayout)
         obj.put("showBadges", config.showBadges)
         obj.put("showBadgeCounts", config.showBadgeCounts)
         obj.put("oneHandedMode", config.oneHandedMode)
@@ -141,6 +143,8 @@ object BackupManager {
                 useSubGrid = obj.optBoolean("useSubGrid", existing.useSubGrid),
                 showLabelsHome = obj.optBoolean("showLabelsHome", existing.showLabelsHome),
                 showLabelsDock = obj.optBoolean("showLabelsDock", existing.showLabelsDock),
+                showTopClock = obj.optBoolean("showTopClock", existing.showTopClock),
+                lockLayout = obj.optBoolean("lockLayout", existing.lockLayout),
                 showBadges = obj.optBoolean("showBadges", existing.showBadges),
                 showBadgeCounts = obj.optBoolean("showBadgeCounts", existing.showBadgeCounts),
                 oneHandedMode = obj.optBoolean("oneHandedMode", existing.oneHandedMode),
