@@ -131,6 +131,18 @@ class AppRepository(private val context: Context) {
         } catch (_: Exception) {}
     }
 
+    fun openWallpaperPicker() {
+        try {
+            val chooser = Intent.createChooser(
+                Intent(Intent.ACTION_SET_WALLPAPER),
+                "Выбрать обои / Choose wallpaper",
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+        } catch (_: Exception) {}
+    }
+
     @SuppressLint("WrongConstant")
     fun expandNotifications() {
         try {

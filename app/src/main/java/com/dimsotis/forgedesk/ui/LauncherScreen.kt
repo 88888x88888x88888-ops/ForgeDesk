@@ -1,5 +1,6 @@
 package com.dimsotis.forgedesk.ui
 
+import android.appwidget.AppWidgetHostView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -8,12 +9,17 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -23,11 +29,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
@@ -37,8 +43,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.dimsotis.forgedesk.data.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -47,6 +55,7 @@ fun LauncherScreen(
     config: LauncherConfig,
     allApps: List<InstalledApp>,
     iconLoader: (InstalledApp) -> ImageBitmap?,
+    widgetViewBuilder: (PlacedWidget) -> AppWidgetHostView?,
     drawerOpen: Boolean,
     settingsOpen: Boolean,
     onSetDrawerOpen: (Boolean) -> Unit,
@@ -56,6 +65,9 @@ fun LauncherScreen(
     onUpdateConfig: (LauncherConfig) -> Unit,
     onPickIconForApp: (String) -> Unit,
     onOpenAppInfo: (String) -> Unit,
+    onOpenWallpaperPicker: () -> Unit,
+    onRequestAddWidget: (Int) -> Unit,
+    onRemoveWidget: (PlacedWidget) -> Unit,
     updateInfo: UpdateInfo?,
     updateChecking: Boolean,
     downloadProgress: Float?,
@@ -65,29 +77,42 @@ fun LauncherScreen(
     onInstallUpdate: () -> Unit,
 ) {
     val ru = config.lang == "ru"
+    val scope = rememberCoroutineScope()
     var editingApp by remember { mutableStateOf<InstalledApp?>(null) }
+    var editingFolder by remember { mutableStateOf<HomeFolder?>(null) }
+    var openFolder by remember { mutableStateOf<HomeFolder?>(null) }
+    var homeMenuOpen by remember { mutableStateOf(false) }
+    var hiddenAppsOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+
+    val safePages = remember(config.pages) {
+        if (config.pages.isEmpty()) listOf(emptyList()) else config.pages
+    }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { safePages.size })
+
+    // Keep pager inside bounds if a page was deleted
+    LaunchedEffect(safePages.size) {
+        if (pagerState.currentPage >= safePages.size) {
+            pagerState.scrollToPage((safePages.size - 1).coerceAtLeast(0))
+        }
+    }
 
     val visibleApps = remember(allApps, config.hiddenApps) {
         allApps.filter { it.packageName !in config.hiddenApps }
     }
+    val hiddenAppsList = remember(allApps, config.hiddenApps) {
+        allApps.filter { it.packageName in config.hiddenApps }
+    }
     val appByPkg = remember(allApps) { allApps.associateBy { it.packageName } }
-
-    // Seed dock/home on first launch so the user sees a working home screen immediately
     val dockList = remember(config.dockApps, appByPkg) {
         config.dockApps.mapNotNull { appByPkg[it] }
     }
-    val homeList = remember(config.homeApps, appByPkg, config.hiddenApps) {
-        config.homeApps
-            .filter { it !in config.hiddenApps }
-            .mapNotNull { appByPkg[it] }
-    }
 
-    // Live clock for top of home screen
+    // Live clock
     var nowText by remember { mutableStateOf("") }
     var dateText by remember { mutableStateOf("") }
     LaunchedEffect(config.lang) {
-        val locale = if (config.lang == "ru") Locale("ru") else Locale.ENGLISH
+        val locale = if (config.lang == "ru") Locale.forLanguageTag("ru") else Locale.ENGLISH
         val timeFmt = SimpleDateFormat("HH:mm", locale)
         val dateFmt = SimpleDateFormat("EEEE, d MMMM", locale)
         while (true) {
@@ -104,19 +129,29 @@ fun LauncherScreen(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color.Black.copy(alpha = 0.25f),
+                        Color.Black.copy(alpha = 0.24f),
                         Color.Transparent,
-                        Color.Black.copy(alpha = 0.42f),
+                        Color.Black.copy(alpha = 0.44f),
                     )
                 )
             )
-            .pointerInput(drawerOpen, settingsOpen) {
+            // Long-press ANY empty space on the desktop -> opens Home Menu!
+            .pointerInput(drawerOpen, settingsOpen, homeMenuOpen) {
+                detectTapGestures(
+                    onLongPress = {
+                        if (!drawerOpen && !settingsOpen) {
+                            homeMenuOpen = true
+                        }
+                    }
+                )
+            }
+            .pointerInput(drawerOpen, settingsOpen, homeMenuOpen) {
                 var totalDrag = 0f
                 detectVerticalDragGestures(
                     onDragStart = { totalDrag = 0f },
                     onVerticalDrag = { _, dragAmount -> totalDrag += dragAmount },
                     onDragEnd = {
-                        if (!drawerOpen && !settingsOpen) {
+                        if (!drawerOpen && !settingsOpen && !homeMenuOpen) {
                             if (totalDrag < -75f) onSetDrawerOpen(true)
                             else if (totalDrag > 95f) onExpandNotifications()
                         }
@@ -132,7 +167,7 @@ fun LauncherScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top bar: minimal clock + quick settings icon
+            // Top bar: clock + quick search / settings buttons
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -170,6 +205,19 @@ fun LauncherScreen(
                         )
                     }
                     IconButton(
+                        onClick = { homeMenuOpen = true },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.30f)),
+                    ) {
+                        Icon(
+                            Icons.Rounded.DashboardCustomize,
+                            contentDescription = if (ru) "Меню стола" else "Desktop menu",
+                            tint = Color.White,
+                        )
+                    }
+                    IconButton(
                         onClick = { onSetSettingsOpen(true) },
                         modifier = Modifier
                             .size(40.dp)
@@ -185,37 +233,159 @@ fun LauncherScreen(
                 }
             }
 
-            // Home screen grid
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(config.gridCols),
+            // Multi-page Home Screen (HorizontalPager)
+            HorizontalPager(
+                state = pagerState,
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .padding(vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(homeList, key = { it.packageName }) { app ->
-                    AppTile(
-                        app = app,
-                        icon = iconLoader(app),
-                        iconSize = 54.dp,
-                        mask = config.mask,
-                        showLabel = config.showLabelsHome,
-                        labelColor = Color.White,
-                        onClick = { onLaunchApp(app) },
-                        onLongClick = { editingApp = app },
-                    )
+                    .fillMaxWidth(),
+            ) { pageIndex ->
+                val pageWidgets = config.widgets.filter { it.page == pageIndex }
+                val pageFolders = config.folders.filter { it.page == pageIndex }
+                val pageApps = safePages.getOrElse(pageIndex) { emptyList() }
+                    .filter { it !in config.hiddenApps }
+                    .mapNotNull { appByPkg[it] }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures(onLongPress = { homeMenuOpen = true })
+                        },
+                ) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(config.gridCols),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        // Widgets placed on this page
+                        items(
+                            items = pageWidgets,
+                            key = { "wid_${it.appWidgetId}" },
+                            span = { GridItemSpan(config.gridCols) },
+                        ) { placed ->
+                            val view = remember(placed.appWidgetId) { widgetViewBuilder(placed) }
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = Color.Black.copy(alpha = 0.22f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(placed.heightDp.dp),
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    if (view != null) {
+                                        AndroidView(
+                                            factory = { view },
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            Text(
+                                                placed.label,
+                                                color = Color.White.copy(alpha = 0.8f),
+                                                fontSize = 12.sp,
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { onRemoveWidget(placed) },
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.45f)),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = if (ru) "Убрать виджет" else "Remove widget",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Folders placed on this page
+                        items(
+                            items = pageFolders,
+                            key = { "fld_${it.id}" },
+                        ) { folder ->
+                            val previewIcons = folder.apps.take(4).mapNotNull { pkg ->
+                                appByPkg[pkg]?.let { iconLoader(it) }
+                            }
+                            FolderTile(
+                                folder = folder,
+                                previewIcons = previewIcons,
+                                showLabel = config.showLabelsHome,
+                                onClick = { openFolder = folder },
+                                onLongClick = { editingFolder = folder },
+                            )
+                        }
+
+                        // Apps placed on this page
+                        items(
+                            items = pageApps,
+                            key = { "app_${pageIndex}_${it.packageName}" },
+                        ) { app ->
+                            AppTile(
+                                app = app,
+                                icon = iconLoader(app),
+                                iconSize = 54.dp,
+                                mask = config.mask,
+                                showLabel = config.showLabelsHome,
+                                labelColor = Color.White,
+                                onClick = { onLaunchApp(app) },
+                                onLongClick = { editingApp = app },
+                            )
+                        }
+                    }
+
+                    if (pageWidgets.isEmpty() && pageFolders.isEmpty() && pageApps.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (ru) {
+                                    "Удерживайте пустое место для меню стола"
+                                } else {
+                                    "Long-press empty space for desktop menu"
+                                },
+                                color = Color.White.copy(alpha = 0.78f),
+                                fontSize = 13.sp,
+                                style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.7f), Offset(0f, 1f), 4f)),
+                            )
+                        }
+                    }
                 }
             }
 
-            // Hint pill to pull up all apps
-            Box(
+            // Page indicator dots (when > 1 page) + drawer handle pill
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 6.dp),
-                contentAlignment = Alignment.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
+                if (safePages.size > 1) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        repeat(safePages.size) { idx ->
+                            val active = pagerState.currentPage == idx
+                            Box(
+                                modifier = Modifier
+                                    .size(if (active) 7.dp else 5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = if (active) 0.95f else 0.42f))
+                            )
+                        }
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .width(38.dp)
@@ -300,7 +470,7 @@ fun LauncherScreen(
             }
         }
 
-        // Swipe-up App Drawer overlay
+        // Swipe-up App Drawer
         AnimatedVisibility(
             visible = drawerOpen,
             enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
@@ -380,15 +550,173 @@ fun LauncherScreen(
             }
         }
 
-        // Long-press customization sheet (direct badge-free icon & label editor!)
+        // Open Folder overlay
+        openFolder?.let { fld ->
+            val liveFolder = config.folders.firstOrNull { it.id == fld.id } ?: fld
+            val folderApps = liveFolder.apps.mapNotNull { appByPkg[it] }
+            AlertDialog(
+                onDismissRequest = { openFolder = null },
+                title = { Text(liveFolder.name, fontWeight = FontWeight.Bold) },
+                text = {
+                    if (folderApps.isEmpty()) {
+                        Text(
+                            if (ru) {
+                                "Папка пуста. Удерживайте любое приложение → «В папку»."
+                            } else {
+                                "Folder is empty. Long-press any app → \"Add to folder\"."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
+                            modifier = Modifier.heightIn(max = 260.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(folderApps, key = { it.packageName }) { app ->
+                                AppTile(
+                                    app = app,
+                                    icon = iconLoader(app),
+                                    iconSize = 48.dp,
+                                    mask = config.mask,
+                                    showLabel = true,
+                                    labelColor = MaterialTheme.colorScheme.onSurface,
+                                    onClick = {
+                                        openFolder = null
+                                        onLaunchApp(app)
+                                    },
+                                    onLongClick = {
+                                        openFolder = null
+                                        editingApp = app
+                                    },
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { openFolder = null }) {
+                        Text(if (ru) "Закрыть" else "Close", maxLines = 1, softWrap = false)
+                    }
+                },
+            )
+        }
+
+        // Folder edit dialog (rename / delete)
+        editingFolder?.let { fld ->
+            var nameText by remember(fld.id) { mutableStateOf(fld.name) }
+            AlertDialog(
+                onDismissRequest = { editingFolder = null },
+                title = { Text(if (ru) "Папка" else "Folder") },
+                text = {
+                    OutlinedTextField(
+                        value = nameText,
+                        onValueChange = { nameText = it },
+                        label = { Text(if (ru) "Название" else "Name") },
+                        singleLine = true,
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val clean = nameText.trim().ifBlank { fld.name }
+                            val updated = config.folders.map {
+                                if (it.id == fld.id) it.copy(name = clean) else it
+                            }
+                            onUpdateConfig(config.copy(folders = updated))
+                            editingFolder = null
+                        }
+                    ) {
+                        Text(if (ru) "Сохранить" else "Save", maxLines = 1, softWrap = false)
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            onUpdateConfig(config.copy(folders = config.folders.filterNot { it.id == fld.id }))
+                            editingFolder = null
+                        }
+                    ) {
+                        Text(if (ru) "Удалить" else "Delete", maxLines = 1, softWrap = false)
+                    }
+                },
+            )
+        }
+
+        // Long-press empty space Home Menu
+        if (homeMenuOpen) {
+            HomeMenuSheet(
+                ru = ru,
+                currentPage = pagerState.currentPage,
+                pageCount = safePages.size,
+                hiddenCount = hiddenAppsList.size,
+                onDismiss = { homeMenuOpen = false },
+                onOpenWallpaper = onOpenWallpaperPicker,
+                onAddWidget = { onRequestAddWidget(pagerState.currentPage) },
+                onAddPage = {
+                    val nextPages = safePages + listOf(emptyList())
+                    onUpdateConfig(config.copy(pages = nextPages))
+                    scope.launch {
+                        pagerState.animateScrollToPage(nextPages.size - 1)
+                    }
+                },
+                onRemoveCurrentPage = {
+                    val idx = pagerState.currentPage
+                    if (safePages.size > 1) {
+                        val nextPages = safePages.toMutableList().also { it.removeAt(idx) }
+                        val nextFolders = config.folders
+                            .filterNot { it.page == idx }
+                            .map { if (it.page > idx) it.copy(page = it.page - 1) else it }
+                        val nextWidgets = config.widgets
+                            .filterNot { it.page == idx }
+                            .map { if (it.page > idx) it.copy(page = it.page - 1) else it }
+                        onUpdateConfig(
+                            config.copy(
+                                pages = nextPages,
+                                folders = nextFolders,
+                                widgets = nextWidgets,
+                            )
+                        )
+                    }
+                },
+                onCreateFolder = { name ->
+                    val folder = HomeFolder(
+                        id = "fld_${System.currentTimeMillis()}",
+                        name = name,
+                        page = pagerState.currentPage,
+                        apps = emptyList(),
+                    )
+                    onUpdateConfig(config.copy(folders = config.folders + folder))
+                },
+                onOpenHiddenApps = { hiddenAppsOpen = true },
+                onOpenSettings = { onSetSettingsOpen(true) },
+            )
+        }
+
+        if (hiddenAppsOpen) {
+            HiddenAppsSheet(
+                ru = ru,
+                hiddenApps = hiddenAppsList,
+                onRestoreApp = { pkg ->
+                    onUpdateConfig(config.copy(hiddenApps = config.hiddenApps - pkg))
+                },
+                onDismiss = { hiddenAppsOpen = false },
+            )
+        }
+
+        // Long-press app customization sheet
         editingApp?.let { target ->
             val currentApp = appByPkg[target.packageName] ?: target
+            val curPageIdx = pagerState.currentPage.coerceIn(0, safePages.size - 1)
+            val onCurrentPage = currentApp.packageName in safePages[curPageIdx]
             AppEditSheet(
                 app = currentApp,
                 icon = iconLoader(currentApp),
                 mask = config.mask,
                 inDock = currentApp.packageName in config.dockApps,
-                onHome = currentApp.packageName in config.homeApps,
+                onHome = onCurrentPage,
+                folders = config.folders,
                 ru = ru,
                 onDismiss = { editingApp = null },
                 onPickIcon = { onPickIconForApp(currentApp.packageName) },
@@ -425,18 +753,36 @@ fun LauncherScreen(
                     onUpdateConfig(config.copy(dockApps = next))
                 },
                 onToggleHome = {
-                    val next = if (currentApp.packageName in config.homeApps) {
-                        config.homeApps - currentApp.packageName
+                    val mutablePages = safePages.map { it.toMutableList() }.toMutableList()
+                    val list = mutablePages[curPageIdx]
+                    if (currentApp.packageName in list) {
+                        list.remove(currentApp.packageName)
                     } else {
-                        config.homeApps + currentApp.packageName
+                        list.add(currentApp.packageName)
                     }
-                    onUpdateConfig(config.copy(homeApps = next))
+                    onUpdateConfig(config.copy(pages = mutablePages))
+                },
+                onToggleFolder = { folderId ->
+                    val nextFolders = config.folders.map { f ->
+                        if (f.id == folderId) {
+                            val nextApps = if (currentApp.packageName in f.apps) {
+                                f.apps - currentApp.packageName
+                            } else {
+                                f.apps + currentApp.packageName
+                            }
+                            f.copy(apps = nextApps)
+                        } else f
+                    }
+                    onUpdateConfig(config.copy(folders = nextFolders))
                 },
                 onHideApp = {
+                    val nextPages = safePages.map { it - currentApp.packageName }
+                    val nextFolders = config.folders.map { it.copy(apps = it.apps - currentApp.packageName) }
                     onUpdateConfig(
                         config.copy(
                             hiddenApps = config.hiddenApps + currentApp.packageName,
-                            homeApps = config.homeApps - currentApp.packageName,
+                            pages = nextPages,
+                            folders = nextFolders,
                             dockApps = config.dockApps - currentApp.packageName,
                         )
                     )
@@ -468,6 +814,74 @@ fun LauncherScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+private fun FolderTile(
+    folder: HomeFolder,
+    previewIcons: List<ImageBitmap>,
+    showLabel: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(2.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(15.dp),
+            color = Color.White.copy(alpha = 0.20f),
+            modifier = Modifier.size(54.dp),
+        ) {
+            Box(modifier = Modifier.padding(6.dp)) {
+                if (previewIcons.isEmpty()) {
+                    Icon(
+                        Icons.Rounded.Folder,
+                        contentDescription = folder.name,
+                        tint = Color.White,
+                        modifier = Modifier.align(Alignment.Center).size(26.dp),
+                    )
+                } else {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
+                            previewIcons.getOrNull(0)?.let {
+                                Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)))
+                            }
+                            previewIcons.getOrNull(1)?.let {
+                                Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)))
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
+                            previewIcons.getOrNull(2)?.let {
+                                Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)))
+                            }
+                            previewIcons.getOrNull(3)?.let {
+                                Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(5.dp)))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (showLabel) {
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = folder.name,
+                color = Color.White,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.8f), Offset(0f, 1f), 4f)),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun AppTile(
     app: InstalledApp,
     icon: ImageBitmap?,
@@ -489,10 +903,7 @@ private fun AppTile(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick,
-            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 2.dp, vertical = 2.dp),
     ) {
         if (icon != null) {
@@ -500,9 +911,7 @@ private fun AppTile(
                 bitmap = icon,
                 contentDescription = app.displayLabel,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(iconSize)
-                    .clip(shape),
+                modifier = Modifier.size(iconSize).clip(shape),
             )
         } else {
             Box(
@@ -547,6 +956,7 @@ private fun AppEditSheet(
     mask: IconMask,
     inDock: Boolean,
     onHome: Boolean,
+    folders: List<HomeFolder>,
     ru: Boolean,
     onDismiss: () -> Unit,
     onPickIcon: () -> Unit,
@@ -554,6 +964,7 @@ private fun AppEditSheet(
     onSaveLabel: (String) -> Unit,
     onToggleDock: () -> Unit,
     onToggleHome: () -> Unit,
+    onToggleFolder: (String) -> Unit,
     onHideApp: () -> Unit,
     onAppInfo: () -> Unit,
 ) {
@@ -606,21 +1017,11 @@ private fun AppEditSheet(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = onPickIcon,
-                    modifier = Modifier.weight(1f),
-                ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onPickIcon, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (ru) "Своя иконка" else "Custom icon",
-                        maxLines = 1,
-                        softWrap = false,
-                    )
+                    Text(if (ru) "Своя иконка" else "Custom icon", maxLines = 1, softWrap = false)
                 }
                 if (!app.customIconPath.isNullOrBlank()) {
                     OutlinedButton(onClick = onResetIcon) {
@@ -637,62 +1038,53 @@ private fun AppEditSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilledTonalButton(
-                    onClick = onToggleDock,
-                    modifier = Modifier.weight(1f),
-                ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = onToggleDock, modifier = Modifier.weight(1f)) {
                     Text(
-                        if (inDock) {
-                            if (ru) "Убрать из дока" else "Remove dock"
-                        } else {
-                            if (ru) "В док" else "Add to dock"
-                        },
+                        if (inDock) { if (ru) "Убрать из дока" else "Remove dock" }
+                        else { if (ru) "В док" else "Add to dock" },
                         maxLines = 1,
                         softWrap = false,
                     )
                 }
-                FilledTonalButton(
-                    onClick = onToggleHome,
-                    modifier = Modifier.weight(1f),
-                ) {
+                FilledTonalButton(onClick = onToggleHome, modifier = Modifier.weight(1f)) {
                     Text(
-                        if (onHome) {
-                            if (ru) "Убрать с экрана" else "Remove home"
-                        } else {
-                            if (ru) "На экран" else "Add to home"
-                        },
+                        if (onHome) { if (ru) "Убрать с экрана" else "Remove home" }
+                        else { if (ru) "На экран" else "Add to home" },
                         maxLines = 1,
                         softWrap = false,
                     )
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onAppInfo,
-                    modifier = Modifier.weight(1f),
-                ) {
+            if (folders.isNotEmpty()) {
+                Text(
+                    if (ru) "Папки" else "Folders",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    folders.take(4).forEach { fld ->
+                        val inside = app.packageName in fld.apps
+                        FilterChip(
+                            selected = inside,
+                            onClick = { onToggleFolder(fld.id) },
+                            label = { Text(fld.name, maxLines = 1, softWrap = false) },
+                        )
+                    }
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onAppInfo, modifier = Modifier.weight(1f)) {
                     Text(if (ru) "О приложении" else "App info", maxLines = 1, softWrap = false)
                 }
-                OutlinedButton(
-                    onClick = onHideApp,
-                    modifier = Modifier.weight(1f),
-                ) {
+                OutlinedButton(onClick = onHideApp, modifier = Modifier.weight(1f)) {
                     Text(if (ru) "Скрыть" else "Hide", maxLines = 1, softWrap = false)
                 }
             }
 
-            Button(
-                onClick = { onSaveLabel(labelText) },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            Button(onClick = { onSaveLabel(labelText) }, modifier = Modifier.fillMaxWidth()) {
                 Text(if (ru) "Сохранить" else "Save", maxLines = 1, softWrap = false)
             }
         }

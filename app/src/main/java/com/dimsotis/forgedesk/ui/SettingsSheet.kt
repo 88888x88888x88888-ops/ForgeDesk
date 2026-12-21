@@ -1,5 +1,6 @@
 package com.dimsotis.forgedesk.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,11 +18,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dimsotis.forgedesk.BuildConfig
+import com.dimsotis.forgedesk.R
 import com.dimsotis.forgedesk.data.*
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -310,15 +314,27 @@ fun SettingsSheet(
 
             // About
             SettingsCard(title = "ForgeDesk • v${BuildConfig.VERSION_NAME}") {
-                Text(
-                    if (ru) {
-                        "Нативный Android-лаунчер на Kotlin + Jetpack Compose: адаптивный док (авто-масштаб и компактный режим 2 строк), прямая замена иконок и названий без дублей и значков в углу."
-                    } else {
-                        "Native Kotlin + Jetpack Compose Android launcher: adaptive dock (auto-scaling and compact 2-row mode), direct badge-free icon & label replacement."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_launcher_winter),
+                        contentDescription = "ForgeDesk",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)),
+                    )
+                    Text(
+                        if (ru) {
+                            "Нативный Android-лаунчер на Kotlin + Jetpack Compose: адаптивный док (1–2 строки), многостраничный стол, папки, виджеты, меню по долгому тапу и прямая замена иконок без значков в углу."
+                        } else {
+                            "Native Kotlin + Jetpack Compose Android launcher: adaptive 1–2 row dock, multi-page desktop, folders, widgets, long-press desktop menu, and direct badge-free icon replacement."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }

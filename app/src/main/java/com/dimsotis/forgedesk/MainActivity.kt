@@ -1,6 +1,10 @@
 package com.dimsotis.forgedesk
 
 import android.app.ActivityManager
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetHostView
+import android.appwidget.AppWidgetManager
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +27,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var store: LauncherStore
     private lateinit var repo: AppRepository
     private lateinit var updater: UpdateManager
+    private lateinit var appWidgetManager: AppWidgetManager
+    private lateinit var appWidgetHost: AppWidgetHost
+
+    private val widgetHostId = 2048
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,13 +40,19 @@ class MainActivity : ComponentActivity() {
         store = LauncherStore(applicationContext)
         repo = AppRepository(applicationContext)
         updater = UpdateManager(applicationContext)
+        appWidgetManager = AppWidgetManager.getInstance(applicationContext)
+        appWidgetHost = AppWidgetHost(applicationContext, widgetHostId)
+        appWidgetHost.startListening()
 
         setContent {
             var config by remember { mutableStateOf(store.load()) }
-            var allApps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
+            // Instant cold-start render from cache before refreshing PackageManager
+            var allApps by remember { mutableStateOf(store.loadCachedApps(config.overrides)) }
             var drawerOpen by remember { mutableStateOf(false) }
             var settingsOpen by remember { mutableStateOf(false) }
             var pendingIconPkg by remember { mutableStateOf<String?>(null) }
+            var pendingWidgetPage by remember { mutableStateOf(0) }
+            var pendingWidgetId by remember { mutableStateOf(-1) }
 
             var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
             var updateChecking by remember { mutableStateOf(false) }
@@ -51,14 +65,29 @@ class MainActivity : ComponentActivity() {
                 allApps = repo.loadInstalledApps(next.overrides)
             }
 
-            // Load installed apps & seed default dock/home once on first launch
+            fun addWidgetToConfig(widgetId: Int, page: Int) {
+                val info = appWidgetManager.getAppWidgetInfo(widgetId)
+                val label = info?.loadLabel(packageManager)?.toString() ?: "Widget"
+                val minH = ((info?.minHeight ?: 110) / resources.displayMetrics.density).toInt().coerceIn(88, 280)
+                val placed = PlacedWidget(
+                    appWidgetId = widgetId,
+                    page = page,
+                    label = label,
+                    heightDp = minH,
+                )
+                persistConfig(config.copy(widgets = config.widgets + placed))
+            }
+
+            // Refresh installed apps list in background & update cache
             LaunchedEffect(Unit) {
                 val loaded = withContext(Dispatchers.IO) { repo.loadInstalledApps(config.overrides) }
                 allApps = loaded
-                if (config.dockApps.isEmpty() && config.homeApps.isEmpty() && loaded.isNotEmpty()) {
+                withContext(Dispatchers.IO) { store.saveCachedApps(loaded) }
+                val homeEmpty = config.pages.all { it.isEmpty() } && config.folders.isEmpty() && config.widgets.isEmpty()
+                if (config.dockApps.isEmpty() && homeEmpty && loaded.isNotEmpty()) {
                     val seeded = config.copy(
                         dockApps = loaded.take(5).map { it.packageName },
-                        homeApps = loaded.drop(5).take(config.gridCols * 3).map { it.packageName },
+                        pages = listOf(loaded.drop(5).take(config.gridCols * 3).map { it.packageName }),
                     )
                     config = seeded
                     store.save(seeded)
@@ -87,6 +116,41 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // System widget configure launcher
+            val widgetConfigure = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartActivityForResult()
+            ) { res ->
+                val wid = pendingWidgetId
+                pendingWidgetId = -1
+                if (res.resultCode == RESULT_OK && wid >= 0) {
+                    addWidgetToConfig(wid, pendingWidgetPage)
+                } else if (wid >= 0) {
+                    appWidgetHost.deleteAppWidgetId(wid)
+                }
+            }
+
+            // System widget picker launcher
+            val widgetPicker = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartActivityForResult()
+            ) { res ->
+                val wid = res.data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1) ?: -1
+                if (res.resultCode == RESULT_OK && wid >= 0) {
+                    val info = appWidgetManager.getAppWidgetInfo(wid)
+                    if (info?.configure != null) {
+                        pendingWidgetId = wid
+                        val cfgIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
+                            component = info.configure
+                            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, wid)
+                        }
+                        widgetConfigure.launch(cfgIntent)
+                    } else {
+                        addWidgetToConfig(wid, pendingWidgetPage)
+                    }
+                } else if (wid >= 0) {
+                    appWidgetHost.deleteAppWidgetId(wid)
+                }
+            }
+
             // Back button closes Drawer/Settings instead of leaving the launcher
             DisposableEffect(Unit) {
                 val cb = object : OnBackPressedCallback(true) {
@@ -106,6 +170,12 @@ class MainActivity : ComponentActivity() {
                     config = config,
                     allApps = allApps,
                     iconLoader = { app -> repo.getAppIcon(app.packageName, app.customIconPath) },
+                    widgetViewBuilder = { placed ->
+                        val info = appWidgetManager.getAppWidgetInfo(placed.appWidgetId) ?: return@LauncherScreen null
+                        appWidgetHost.createView(applicationContext, placed.appWidgetId, info).apply {
+                            setAppWidget(placed.appWidgetId, info)
+                        }
+                    },
                     drawerOpen = drawerOpen,
                     settingsOpen = settingsOpen,
                     onSetDrawerOpen = { drawerOpen = it },
@@ -118,6 +188,23 @@ class MainActivity : ComponentActivity() {
                         iconPicker.launch("image/*")
                     },
                     onOpenAppInfo = { repo.openAppInfo(it) },
+                    onOpenWallpaperPicker = { repo.openWallpaperPicker() },
+                    onRequestAddWidget = { page ->
+                        pendingWidgetPage = page
+                        val id = appWidgetHost.allocateAppWidgetId()
+                        val pickIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_PICK).apply {
+                            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                        }
+                        widgetPicker.launch(pickIntent)
+                    },
+                    onRemoveWidget = { placed ->
+                        try {
+                            appWidgetHost.deleteAppWidgetId(placed.appWidgetId)
+                        } catch (_: Exception) {}
+                        persistConfig(
+                            config.copy(widgets = config.widgets.filterNot { it.appWidgetId == placed.appWidgetId })
+                        )
+                    },
                     updateInfo = updateInfo,
                     updateChecking = updateChecking,
                     downloadProgress = downloadProgress,
@@ -161,6 +248,16 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        try { appWidgetHost.startListening() } catch (_: Exception) {}
+    }
+
+    override fun onStop() {
+        super.onStop()
+        try { appWidgetHost.stopListening() } catch (_: Exception) {}
     }
 
     private fun applyRecentsTaskDescription() {

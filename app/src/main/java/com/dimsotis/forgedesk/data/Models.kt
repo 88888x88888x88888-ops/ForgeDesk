@@ -37,10 +37,24 @@ data class AppOverride(
     val customIconPath: String? = null,
 )
 
+data class HomeFolder(
+    val id: String,
+    val name: String,
+    val page: Int = 0,
+    val apps: List<String> = emptyList(),
+)
+
+data class PlacedWidget(
+    val appWidgetId: Int,
+    val page: Int = 0,
+    val label: String = "Widget",
+    val heightDp: Int = 140,
+)
+
 data class LauncherConfig(
     val lang: String = "ru",
     val themeMode: AccordeeMode = AccordeeMode.DARK,
-    val accent: AccordeeAccent = AccordeeAccent.MOSS,
+    val accent: AccordeeAccent = AccordeeAccent.TEAL,
     val mask: IconMask = IconMask.SQUIRCLE,
     val gridCols: Int = 4,
     val gridRows: Int = 5,
@@ -49,7 +63,9 @@ data class LauncherConfig(
     val dockMode: DockMode = DockMode.AUTO,
     val dockAutoWrapThreshold: Int = 6,
     val dockApps: List<String> = emptyList(),
-    val homeApps: List<String> = emptyList(),
+    val pages: List<List<String>> = listOf(emptyList()),
+    val folders: List<HomeFolder> = emptyList(),
+    val widgets: List<PlacedWidget> = emptyList(),
     val hiddenApps: Set<String> = emptySet(),
     val overrides: Map<String, AppOverride> = emptyMap(),
     val githubToken: String = "",
