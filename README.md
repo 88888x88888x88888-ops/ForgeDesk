@@ -1,30 +1,46 @@
 # ForgeDesk
 
-Нативный Android-лаунчер (**Kotlin + Jetpack Compose**) с **адаптивным доком** (автоматическое масштабирование иконок + опционально **2 строки** без раздувания высоты), **нативными виджетами** (календарь, перекидные и аналоговые часы) и **прямой заменой любых иконок и подписей** без значков в углу.
-
-<p align="center">
-  <img src="assets/screenshots/screen_01_home.jpg" width="260" alt="ForgeDesk Home Screen" />
-  <img src="assets/screenshots/screen_02_settings.jpg" width="260" alt="ForgeDesk Settings" />
-  <img src="assets/screenshots/screen_03_widgets.jpg" width="260" alt="ForgeDesk Widgets Hub" />
-</p>
+Android-лаунчер с поддержкой локальных папок-пакетов иконок, автоподстановкой иконок по имени приложения, гибкой настройкой рабочего стола и виджетов.  
+Создан на базе открытого кода [Lawnchair](https://github.com/LawnchairLauncher/lawnchair) (лицензия Apache 2.0, см. [LICENSE.txt](LICENSE.txt)).
 
 ---
 
 ## Русский
 
-### Возможности (`v1.0.0`)
-- **Свой рабочий стол (`CATEGORY_HOME`):** настраиваемая сетка (4×5 / 5×6 / 4×6), переключение страниц и удобное перетаскивание иконок между экранами.
-- **Адаптивный док (1 или 2 строки):** иконки автоматически подстраиваются под количество, а режим **2 строк** вмещает больше приложений почти без роста высоты дока.
-- **Прямая замена иконок и подписей:** долгое нажатие на любую иконку (на экране или в доке) → своя картинка из галереи, своё название (или без подписи), маски **Squircle / Круг / Квадрат / Без маски** — без дублей и значков Android 8+ в углу.
-- **Нативные виджеты и хаб виджетов:** виджет календаря, перекидные часы, аналоговые часы I/II и поиск по личным/рабочим виджетам.
-- **Папки:** создание, переименование, настройка числа строк и столбцов на рабочем столе и в доке.
-- **Меню приложений (Drawer):** быстрый поиск, скрытые приложения, число столбцов и кастомные иконки.
-- **Жесты:** касания и свайпы (свайп вверх — все приложения, свайп вниз — шторка уведомлений / поиск).
-- **Темы Accordee + `RU | EN`:** светлая / тёмная / система + акценты.
-- **Встроенное обновление:** проверка GitHub Releases с прогресс-баром (`0–100%`) и прямой установкой APK через `FileProvider`.
+### Основные возможности
 
-### Скачать
-- Перейдите на главную страницу репозитория [88888x88888x88888-ops/ForgeDesk](https://github.com/88888x88888x88888-ops/ForgeDesk) и скачайте `.apk` или `.zip` из раздела **Releases** (`v1.0.0`).
+- **Папки-пакеты иконок (`/sdcard/IconPacks/`):** каждая подпапка отображается как отдельный набор иконок (в комплекте уже 8 оптимизированных наборов WebP, ~28 МБ вместо ~756 МБ).
+- **Автоподстановка по имени:** кнопка «По именам» автоматически назначает иконки приложениям, если имя файла до `.` совпадает с названием приложения.
+- **Удобное управление паками:** переключение по пронумерованным мини-папкам, отображение автора из `info.txt` (со ссылкой на Threads), удаление пака по долгому тапу.
+- **Быстрое редактирование иконок:** пункт «Изменить» всегда доступен в контекстном меню приложения.
+- **Настройка дока и поиска:** при отключении строки поиска док плавно опускается вниз на её место.
+- **Подсказки прямо в настройках:** быстрые кнопки перехода к автозапуску, энергосбережению, ограниченным настройкам (Android 13–15) и доступу ко всем файлам.
+- **Без лишних сетевых запросов:** вырезаны сторонние анонсы, баннеры и фоновая телеметрия upstream-сборки.
+
+### Скриншоты
+
+<p align="left">
+  <img src="assets/screenshots/screen_01_home.jpg" width="180" alt="Главный экран">
+  <img src="assets/screenshots/screen_02_settings.jpg" width="180" alt="Настройки">
+  <img src="assets/screenshots/screen_03_widgets.jpg" width="180" alt="Виджеты">
+  <img src="assets/screenshots/screen_04_menu.jpg" width="180" alt="Меню">
+  <img src="assets/screenshots/screen_05_icon_packs.jpg" width="180" alt="Паки иконок">
+  <img src="assets/screenshots/screen_06_edit_icon.jpg" width="180" alt="Редактирование иконки">
+  <img src="assets/screenshots/screen_07_popup.jpg" width="180" alt="Контекстное меню">
+</p>
+
+### Установка
+
+1. Скачайте `ForgeDesk-v1.3.7.apk` (или архив `ForgeDesk-v1.3.7-android-apk.zip`) со страницы [Releases](https://github.com/88888x88888x88888-ops/ForgeDesk/releases).
+2. Установите APK на Android-устройство.
+3. При первом запуске выберите **ForgeDesk** рабочим столом по умолчанию.
+4. Для распаковки иконок прямо в `/sdcard/IconPacks/` откройте *Настройки ForgeDesk → Папка /sdcard/IconPacks в корне → Выдать доступ*.
+
+### Проверка подписи (SHA-256)
+
+```text
+52:21:28:1D:B2:50:B0:A8:0F:FF:56:96:87:F6:00:9D:73:26:F1:33:D7:41:1D:58:04:25:63:1C:FB:7B:72:0A
+```
 
 ### Обратная связь и другие проекты
 
@@ -38,22 +54,41 @@
 
 ## English
 
-### Features (`v1.0.0`)
-- **Native Home Screen (`CATEGORY_HOME`):** configurable grid (4×5 / 5×6 / 4×6), smooth page switching, and reliable cross-page drag & drop.
-- **Adaptive Dock (1 or 2 rows):** icons scale automatically, and **2-row mode** fits more apps while keeping the dock compact.
-- **Direct Icon & Label Replacement:** long-press any icon (home screen or dock) to pick any image from the gallery, rename or hide the label, and apply masks (**Squircle / Circle / Square / None**) with zero Android 8+ corner badges or duplicates.
-- **Native Widgets & Widget Hub:** calendar widget, flip clock, analog clocks I/II, and searchable Personal/Work widget picker.
-- **Folders:** create, rename, and customize rows and columns on both desktop and dock.
-- **App Drawer:** instant search, hidden apps, custom column count, and icon support.
-- **Gestures:** customizable taps and swipes (swipe up for drawer, swipe down for notifications / search).
-- **Accordee Theme + `RU | EN`:** Light / Dark / System with custom accents.
-- **Built-in Updater:** checks GitHub Releases with a live download progress bar (`0–100%`) and direct `FileProvider` APK install.
+Android launcher with local folder-based icon packs, name-based auto-matching, and clean desktop customization.  
+Built on top of open-source [Lawnchair](https://github.com/LawnchairLauncher/lawnchair) (Apache 2.0 License, see [LICENSE.txt](LICENSE.txt)).
 
-### Download
-- Visit [88888x88888x88888-ops/ForgeDesk](https://github.com/88888x88888x88888-ops/ForgeDesk) and grab the `.apk` or `.zip` from **Releases** (`v1.0.0`).
+### Key Features
+
+- **Folder-based Icon Packs (`/sdcard/IconPacks/`):** every subfolder acts as an icon pack (8 optimized WebP packs bundled out of the box, ~28 MB instead of ~756 MB).
+- **Auto-match by app name:** one-tap `Auto-match` applies icons whose filename stem matches the installed app label.
+- **Pack management:** numbered mini-folder tabs, author attribution from `info.txt`, and long-press to delete a pack.
+- **Reliable icon editing:** the `Customize` action is always available via `LauncherApps` fallback even before opening the App Drawer.
+- **Adaptive dock:** hiding the search bar smoothly drops the dock into its space.
+- **One-tap system tips:** shortcuts in Settings for autostart, battery optimization, Android 13–15 restricted settings, and All-Files access.
+- **No upstream promos or network noise:** removed upstream announcements, debug banners, and background live-info sync.
+
+### Installation
+
+1. Download `ForgeDesk-v1.3.7.apk` (or `ForgeDesk-v1.3.7-android-apk.zip`) from [Releases](https://github.com/88888x88888x88888-ops/ForgeDesk/releases).
+2. Install the APK on your Android device.
+3. Set **ForgeDesk** as your default Home app when prompted.
+4. To extract bundled packs directly into `/sdcard/IconPacks/`, grant All-Files access from *ForgeDesk Settings*.
+
+### Signature Verification (SHA-256)
+
+```text
+52:21:28:1D:B2:50:B0:A8:0F:FF:56:96:87:F6:00:9D:73:26:F1:33:D7:41:1D:58:04:25:63:1C:FB:7B:72:0A
+```
 
 ### Feedback & Other Projects
 
 - Give this repository a `★ Star` to help others discover the utility.
 - Explore our catalog of other free releases: [88888x88888x88888-ops/apps-catalog](https://github.com/88888x88888x88888-ops/apps-catalog)
 - Found a bug or have a feature idea? Open an [Issue](https://github.com/88888x88888x88888-ops/ForgeDesk/issues).
+
+---
+
+## License
+
+Apache License 2.0 — see [LICENSE.txt](LICENSE.txt).  
+Based on [Lawnchair](https://github.com/LawnchairLauncher/lawnchair) and AOSP Launcher3.
