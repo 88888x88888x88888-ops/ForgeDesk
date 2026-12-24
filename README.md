@@ -9,7 +9,7 @@ Android-лаунчер с поддержкой локальных папок-п�
 
 ### Основные возможности
 
-- **Папки-пакеты иконок (`/sdcard/IconPacks/`):** каждая подпапка отображается как отдельный набор иконок (в комплекте уже 8 оптимизированных наборов WebP, ~28 МБ вместо ~756 МБ).
+- **Папки-пакеты иконок (`Pictures/IconPacks/`):** каждая подпапка отображается как отдельный набор иконок (в комплекте уже 8 оптимизированных наборов WebP, ~28 МБ вместо ~756 МБ; только одна папка без дублей в корне).
 - **Автоподстановка по имени:** кнопка «По именам» автоматически назначает иконки приложениям, если имя файла до `.` совпадает с названием приложения.
 - **Удобное управление паками:** переключение по пронумерованным мини-папкам, отображение автора из `info.txt` (со ссылкой на Threads), удаление пака по долгому тапу.
 - **Быстрое редактирование иконок:** пункт «Изменить» всегда доступен в контекстном меню приложения.
@@ -31,10 +31,10 @@ Android-лаунчер с поддержкой локальных папок-п�
 
 ### Установка
 
-1. Скачайте `ForgeDesk-v1.3.7.apk` (или архив `ForgeDesk-v1.3.7-android-apk.zip`) со страницы [Releases](https://github.com/88888x88888x88888-ops/ForgeDesk/releases).
+1. Скачайте `ForgeDesk-v1.3.11.apk` (или архив `ForgeDesk-v1.3.11-android-apk.zip`) со страницы [Releases](https://github.com/88888x88888x88888-ops/ForgeDesk/releases).
 2. Установите APK на Android-устройство.
 3. При первом запуске выберите **ForgeDesk** рабочим столом по умолчанию.
-4. Для распаковки иконок прямо в `/sdcard/IconPacks/` откройте *Настройки ForgeDesk → Папка /sdcard/IconPacks в корне → Выдать доступ*.
+4. Паки иконок автоматически распакуются в `Pictures/IconPacks/` (отдельное разрешение «Доступ ко всем файлам» больше не требуется).
 
 ### Проверка подписи (SHA-256)
 
@@ -59,7 +59,7 @@ Built on top of open-source [Lawnchair](https://github.com/LawnchairLauncher/law
 
 ### Key Features
 
-- **Folder-based Icon Packs (`/sdcard/IconPacks/`):** every subfolder acts as an icon pack (8 optimized WebP packs bundled out of the box, ~28 MB instead of ~756 MB).
+- **Folder-based Icon Packs (`Pictures/IconPacks/`):** every subfolder acts as an icon pack (8 optimized WebP packs bundled out of the box, ~28 MB instead of ~756 MB; single folder, no root duplicate).
 - **Auto-match by app name:** one-tap `Auto-match` applies icons whose filename stem matches the installed app label.
 - **Pack management:** numbered mini-folder tabs, author attribution from `info.txt`, and long-press to delete a pack.
 - **Reliable icon editing:** the `Customize` action is always available via `LauncherApps` fallback even before opening the App Drawer.
@@ -69,10 +69,10 @@ Built on top of open-source [Lawnchair](https://github.com/LawnchairLauncher/law
 
 ### Installation
 
-1. Download `ForgeDesk-v1.3.7.apk` (or `ForgeDesk-v1.3.7-android-apk.zip`) from [Releases](https://github.com/88888x88888x88888-ops/ForgeDesk/releases).
+1. Download `ForgeDesk-v1.3.11.apk` (or `ForgeDesk-v1.3.11-android-apk.zip`) from [Releases](https://github.com/88888x88888x88888-ops/ForgeDesk/releases).
 2. Install the APK on your Android device.
 3. Set **ForgeDesk** as your default Home app when prompted.
-4. To extract bundled packs directly into `/sdcard/IconPacks/`, grant All-Files access from *ForgeDesk Settings*.
+4. Bundled packs extract automatically into `Pictures/IconPacks/` (no All-Files permission required).
 
 ### Signature Verification (SHA-256)
 
