@@ -3,6 +3,20 @@
   "updatedAt": "2026-12-31",
   "packs": [
     {
+      "id": "ornament-treasure",
+      "folderName": "Ornament Treasure",
+      "titleRu": "Ёлочное сокровище",
+      "titleEn": "Ornament Treasure",
+      "iconCount": 20,
+      "sizeBytes": 8085273,
+      "sizeMb": 7.71,
+      "author": "Icon design by Aliena La | Threads: @alienalinakann",
+      "sha256": "6644304d9df99bc75ea9fb6369edcc10bb754c771334104d94859ef1b1965802",
+      "previewRuUrl": "https://raw.githubusercontent.com/88888x88888x88888-ops/ForgeDesk/main/icon-packs/previews/ornament-treasure-ru.webp",
+      "previewEnUrl": "https://raw.githubusercontent.com/88888x88888x88888-ops/ForgeDesk/main/icon-packs/previews/ornament-treasure-en.webp",
+      "downloadUrl": "https://github.com/88888x88888x88888-ops/ForgeDesk/releases/download/v1.4.5/ornament-treasure.zip"
+    },
+    {
       "id": "snowy",
       "folderName": "Зимние иконки",
       "titleRu": "Снежные",
