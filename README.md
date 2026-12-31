@@ -33,7 +33,7 @@ Android-лаунчер с поддержкой локальных папок-п�
 
 ### Установка
 
-1. Скачайте `ForgeDesk-v1.4.7.apk` (или архив `ForgeDesk-v1.4.7-android-apk.zip`) со страницы [Releases](https://github.com/88888x88888x88888-ops/ForgeDesk/releases).
+1. Скачайте `ForgeDesk-v1.4.8.apk` (или архив `ForgeDesk-v1.4.8-android-apk.zip`) со страницы [Releases](https://github.com/88888x88888x88888-ops/ForgeDesk/releases).
 2. Установите APK на Android-устройство.
 3. При первом запуске выберите **ForgeDesk** рабочим столом по умолчанию.
 4. В диалоге выбора иконки нажмите кнопку загрузки (☁) — откроется витрина с превью, откуда нужные паки скачиваются прямо в `Pictures/IconPacks/`.
@@ -73,7 +73,7 @@ Built on top of open-source [Lawnchair](https://github.com/LawnchairLauncher/law
 
 ### Installation
 
-1. Download `ForgeDesk-v1.4.7.apk` (or `ForgeDesk-v1.4.7-android-apk.zip`) from [Releases](https://github.com/88888x88888x88888-ops/ForgeDesk/releases).
+1. Download `ForgeDesk-v1.4.8.apk` (or `ForgeDesk-v1.4.8-android-apk.zip`) from [Releases](https://github.com/88888x88888x88888-ops/ForgeDesk/releases).
 2. Install the APK on your Android device.
 3. Set **ForgeDesk** as your default Home app when prompted.
 4. Open the icon picker and tap the download button (☁) to browse packs with previews and install them directly into `Pictures/IconPacks/`.
